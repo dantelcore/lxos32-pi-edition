@@ -11,7 +11,7 @@ that something of LXOS can actually run in a browser.
 | File | What it is |
 |---|---|
 | `lxos-console` | The console layer: EASY / NORMAL / EXPERT menus, the P-T-N-D code, health report. POSIX `sh`, runs as `/dev/console`. |
-| `lxos-panel.c` | The panel program. Composes the 250 × 122 e-paper frame and streams it out of the serial port. |
+| `lxos-panel.c` | The panel program. Composes the 250 × 122 e-paper frame, streams it out of COM1, and takes pictures in on COM2. |
 | `font.h`, `digits.h` | 8×16 text glyphs and 9×16 bold digits, generated from DejaVu Sans Mono / Bold. |
 | `inittab` | `::respawn` for both programs, shell on tty2. |
 | `neofetch`, `fastfetch` | The mark and the machine's vitals, in POSIX sh. The Pi image bundles the real neofetch and fastfetch as ARMv6 builds; this guest has no bash, so these are small equivalents reading `/proc` and `/tmp/lxos-state`. |
@@ -33,6 +33,24 @@ only when the picture changes, which is roughly what an e-paper refresh costs.
 The state it draws comes from `/tmp/lxos-state`, which `lxos-console` rewrites after
 every keypress (`MODE P T N D WORD`) — so the panel and the console can never
 disagree.
+
+## The input side — pictures on the panel
+
+The panel also *receives*, on a second serial port (COM2, `/dev/ttyS1`), which is how
+the page pushes an image into the machine:
+
+```
+'F' + 3813 bytes    show this frame (1 bit per pixel, same packing as above)
+'R'                  back to the status display
+```
+
+The page scales a dropped image to 250 × 122, dithers it to one bit, and writes those
+bytes into COM2 — v86 exposes four UARTs, so this needs nothing from the guest but a
+`read()`. The guest then echoes the frame back out of COM1 through the same OSC path,
+which is why what appears on the page is a round trip: the browser renders the frame
+the guest is holding, not the one it sent. While a frame is arriving the program polls
+every 4 ms instead of every 300 ms, because the UART FIFO is small and a dropped byte
+would shift every pixel after it.
 
 ## Rebuilding
 

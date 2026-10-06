@@ -19,6 +19,7 @@
  * Build: gcc -m32 -static -Os -o lxos-panel lxos-panel.c
  */
 #include <fcntl.h>
+#include <termios.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,6 +52,56 @@ static void logline(const char *msg)
         usleep(200000);
     }
 }
+
+/* ---------------------------------------------------------------------
+   COM2 is the panel's input side. The page writes a picture here and the
+   guest puts it on the paper — the same direction data travels on the real
+   board, where the host hands the controller a frame over SPI.
+
+       'F' + 3813 bytes   show this frame
+       'R'                 back to the status display
+   --------------------------------------------------------------------- */
+static int imgfd = -1;
+static unsigned char img[PLANE];
+static int have_img = 0;
+static int rx_state = 0, rx_got = 0;
+
+static void image_port_open(void)
+{
+    struct termios tio;
+
+    imgfd = open("/dev/ttyS1", O_RDONLY | O_NOCTTY | O_NONBLOCK);
+    if (imgfd < 0){ logline("fail: open /dev/ttyS1"); return; }
+    if (tcgetattr(imgfd, &tio) == 0){
+        cfmakeraw(&tio);                 /* no CR/NL translation, no signals */
+        tio.c_cc[VMIN] = 0;
+        tio.c_cc[VTIME] = 0;
+        tcsetattr(imgfd, TCSANOW, &tio);
+    }
+    logline("ok: /dev/ttyS1 open");
+}
+
+static void image_port_poll(void)
+{
+    unsigned char buf[128];
+    int n, i;
+
+    if (imgfd < 0) return;
+    while ((n = (int)read(imgfd, buf, sizeof buf)) > 0){
+        for (i = 0; i < n; i++){
+            unsigned char c = buf[i];
+            if (rx_state == 1){
+                img[rx_got++] = c;
+                if (rx_got == PLANE){ rx_state = 0; have_img = 1; logline("ok: image received"); }
+            } else if (c == 'F'){
+                rx_state = 1; rx_got = 0;
+            } else if (c == 'R'){
+                have_img = 0;
+            }
+        }
+    }
+}
+
 
 /* ------------------------------------------------------------------ */
 /* drawing on the paper                                               */
@@ -268,14 +319,21 @@ int main(void)
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
 
+    image_port_open();
+
     tty = open("/dev/ttyS0", O_WRONLY | O_NOCTTY);
     if (tty < 0){ logline("fail: open /dev/ttyS0"); return 1; }
     logline("ok: /dev/ttyS0 open");
 
     while (!stop){
-        read_state(&st);
-        draw_panel(&st);
-        pack_frame();
+        image_port_poll();
+        if (have_img){
+            memcpy(pack, img, PLANE);
+        } else {
+            read_state(&st);
+            draw_panel(&st);
+            pack_frame();
+        }
 
         if (memcmp(pack, sent, sizeof pack) != 0 || first || time(NULL) - last_send > 15){
             char frame[PLANE * 4 / 3 + 16];
@@ -298,7 +356,8 @@ int main(void)
             }
         }
         memcpy(&last, &st, sizeof st);
-        usleep(300000);
+        /* while a picture is arriving, poll hard: the UART FIFO is small */
+        usleep(rx_state ? 4000 : 300000);
     }
     close(tty);
     return 0;

@@ -34,6 +34,16 @@
   .caption b{color:#e8e6df;font-weight:700}
   .caption .right{margin-left:auto;text-transform:none;letter-spacing:0;font-size:12px;color:#8e8b84}
 
+  .picbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:10px}
+  .picbtn{font-family:var(--sans);font-size:12.5px;font-weight:700;color:#e8e6df;background:#3a3a36;
+          border:1px solid #4d4d47;border-radius:3px;padding:7px 12px;cursor:pointer;letter-spacing:.02em}
+  .picbtn:hover{background:#484842}
+  .picbtn.ghost{background:transparent;color:#9d9a92;font-weight:400}
+  .picbtn.ghost:hover{color:#e8e6df}
+  #pick{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+  .pichint{font-size:11.5px;color:#8e8b84;letter-spacing:.02em}
+  #panel.drop{outline:3px solid var(--red);outline-offset:2px}
+
   .console{margin-top:16px}
   #term{background:#000;border-radius:3px;outline:none;cursor:text;overflow:auto;
         height:min(40vh,340px);padding:10px 12px;border:2px solid transparent}
@@ -81,6 +91,12 @@
       <span><b>2.13″ e-paper</b> · 250 × 122 · composed inside the guest</span>
       <span class="right">tap a digit to bump it · tap a mode to switch</span>
     </div>
+    <div class="picbar">
+      <label for="pick" class="picbtn">Show a picture</label>
+      <input id="pick" type="file" accept="image/*">
+      <button id="unpic" class="picbtn ghost" type="button">Back to status</button>
+      <span class="pichint">or drop an image on the panel — dithered to 1 bit, sent to the guest over COM2</span>
+    </div>
 
     <div class="console">
       <div class="bezel">
@@ -116,6 +132,10 @@
       <p>The console runs on the same serial line: the text below is the guest's bytes, your keystrokes go
          back down it, and taps on the panel become the same keys the touch controller would produce.
          Kernel <b>2.6.34</b>, 128 MB of emulated RAM, boot in about seven seconds.</p>
+      <p>You can put a picture on the panel: drop an image on it, or use <em>Show a picture</em>. The page
+         scales it to 250 × 122, dithers it to one bit and pushes the bytes into the guest over its second
+         serial port (COM2). <code>/lxos/lxos-panel</code> receives them and does the rest — the picture you
+         then see is the frame the guest sends back, not one drawn here. <em>Back to status</em> returns it.</p>
       <p>Press <code>x</code> for EXPERT, then <code>s</code>, and you are in a shell:
          <code>neofetch</code> (and <code>fastfetch</code>), <code>ls</code>, <code>ps</code>,
          <code>free</code>, <code>df</code>, <code>top</code>, <code>vi</code>, <code>less</code> — BusyBox,
@@ -294,6 +314,8 @@ powerBtn.addEventListener("click", () => {
     /* v86 places the initrd at guest address 64 MiB, so RAM must exceed that
        or the ramdisk copy throws "offset is out of bounds". */
     memory_size: 128 * 1024 * 1024,
+    /* COM2 is the panel's input side: images go in through it */
+    uart1: true,
     bios:     { url: "v86/seabios.bin" },
     bzimage:  { url: "assets/lxos-x86.kernel" },
     initrd:   { url: "assets/lxos-x86.rootfs" },
@@ -320,6 +342,92 @@ powerBtn.addEventListener("click", () => {
   });
   emulator.add_listener("download-error", () => setStatus("download failed — reload the page"));
   emulator.add_listener("emulator-started", () => setStatus("booting the kernel…"));
+});
+
+/* ------------------------------------------------------------------
+   Pictures: browser -> COM2 -> guest -> back out as a real frame.
+   The guest answers with the frame it now holds, so what appears on
+   the panel is a round trip, not something painted locally.
+   ------------------------------------------------------------------ */
+function ditherToBits(imgEl){
+  const c = document.createElement("canvas");
+  c.width = 250; c.height = 122;
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, 250, 122);
+
+  const k = Math.min(250 / imgEl.width, 122 / imgEl.height);
+  const w = imgEl.width * k, h = imgEl.height * k;
+  g.drawImage(imgEl, (250 - w) / 2, (122 - h) / 2, w, h);
+
+  const d = g.getImageData(0, 0, 250, 122).data;
+  const gray = new Float32Array(250 * 122);
+  for (let i = 0; i < 250 * 122; i++){
+    const o = i * 4;
+    gray[i] = 0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2];
+  }
+
+  const bits = new Uint8Array(3813);
+  for (let y = 0; y < 122; y++){
+    for (let x = 0; x < 250; x++){
+      const i = y * 250 + x, old = gray[i], nw = old < 128 ? 0 : 255;
+      if (nw === 0) bits[i >> 3] |= 1 << (7 - (i & 7));      /* 1 = ink */
+      const err = old - nw;
+      if (x + 1 < 250) gray[i + 1] += err * 7 / 16;
+      if (y + 1 < 122){
+        if (x > 0) gray[i + 249] += err * 3 / 16;
+        gray[i + 250] += err * 5 / 16;
+        if (x + 1 < 250) gray[i + 251] += err * 1 / 16;
+      }
+    }
+  }
+  return bits;
+}
+
+function pushToGuest(bytes){
+  if (!emulator){ setStatus("power on first"); return; }
+  let off = 0;
+  (function chunk(){
+    if (off >= bytes.length) return;
+    emulator.serial_send_bytes(1, Array.prototype.slice.call(bytes.subarray(off, off + 96)));
+    off += 96;
+    setTimeout(chunk, 5);
+  })();
+}
+
+function showPicture(file){
+  if (!file || !file.type.startsWith("image/")) return;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    const payload = new Uint8Array(3814);
+    payload[0] = 0x46;                                  /* 'F' */
+    payload.set(ditherToBits(img), 1);
+    pushToGuest(payload);
+    setStatus("sending picture to the guest…");
+    URL.revokeObjectURL(url);
+    setTimeout(() => setStatus("running · picture on the panel"), 4000);
+  };
+  img.src = url;
+}
+
+document.getElementById("pick").addEventListener("change", e => {
+  if (e.target.files && e.target.files[0]) showPicture(e.target.files[0]);
+  e.target.value = "";
+});
+document.getElementById("unpic").addEventListener("click", () => {
+  if (emulator) emulator.serial_send_bytes(1, [0x52]);   /* 'R' */
+  setStatus("running · back to the status display");
+});
+
+["dragenter", "dragover"].forEach(ev => panelEl.addEventListener(ev, e => {
+  e.preventDefault(); panelEl.classList.add("drop");
+}));
+["dragleave", "drop"].forEach(ev => panelEl.addEventListener(ev, e => {
+  e.preventDefault(); panelEl.classList.remove("drop");
+}));
+panelEl.addEventListener("drop", e => {
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) showPicture(f);
 });
 
 /* ------------------------------------------------------------------
