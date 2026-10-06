@@ -1,0 +1,53 @@
+#!/bin/sh
+# neofetch — LXOS32, x86 console build.
+#
+# The Pi image bundles real neofetch and fastfetch (ARMv6 builds installed
+# offline on first boot). This guest is a 6 MB BusyBox ramdisk with no bash,
+# so this is a small POSIX sh version of the same idea: the mark, then what
+# the machine is. Everything is read from /proc, plus the state file the
+# console layer writes.
+
+MODE="EASY"; P=0; T=0; N=0; D=0; WORD="ok"
+if [ -r /tmp/lxos-state ]; then
+  read -r MODE P T N D WORD < /tmp/lxos-state 2>/dev/null
+  [ -n "$WORD" ] || WORD="ok"
+fi
+
+UP="unknown"
+if [ -r /proc/uptime ]; then
+  S=$(cut -d' ' -f1 /proc/uptime | cut -d. -f1)
+  Dd=$((S / 86400)); S=$((S % 86400))
+  Hh=$((S / 3600));  S=$((S % 3600))
+  Mm=$((S / 60));    S=$((S % 60))
+  UP=""
+  [ "$Dd" -gt 0 ] && UP="${Dd}d "
+  [ "$Hh" -gt 0 ] && UP="$UP${Hh}h "
+  UP="$UP${Mm}m ${S}s"
+fi
+
+MEM="unknown"
+if [ -r /proc/meminfo ]; then
+  TOT=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo)
+  AVL=$(awk '/^MemFree:/{print int($2/1024)}' /proc/meminfo)
+  MEM="${TOT} MiB total, ${AVL} MiB free"
+fi
+
+ROOT=$(awk '$2=="/"{print $3", "$4" mounted"}' /proc/mounts 2>/dev/null | head -1)
+
+cat <<EOF | sed 's/ *$//'
+
+    #    #   #  ###  ####      lxos@lxos32
+    #     # #  #   # #         ------------
+    #      #   #   #  ###      OS        LXOS32 1.X Release 1
+    #     # #  #   #    #      Build     x86 console build
+    #### #   #  ###  ####      Kernel    $(uname -r)
+
+    Lightweight X11      Host      ${HOSTNAME:-v86} · $(uname -m) · emulated VGA
+    Operating System —   Uptime    $UP
+    console layer        Shell     ${SHELL:-/bin/sh} (BusyBox)
+                         Memory    $MEM
+                         Disk      ${ROOT:-unknown}
+                         Panel     250x122 · P$P T$T N$N D$D · $WORD
+                         Mode      $MODE
+                         Terminal  80x24 serial
+EOF

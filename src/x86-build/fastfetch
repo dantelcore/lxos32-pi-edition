@@ -1,0 +1,3 @@
+#!/bin/sh
+# fastfetch — same output as neofetch here; the Pi image ships the real one.
+exec neofetch "$@"

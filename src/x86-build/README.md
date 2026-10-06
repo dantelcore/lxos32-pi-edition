@@ -14,6 +14,7 @@ that something of LXOS can actually run in a browser.
 | `lxos-panel.c` | The panel program. Composes the 250 × 122 e-paper frame and streams it out of the serial port. |
 | `font.h`, `digits.h` | 8×16 text glyphs and 9×16 bold digits, generated from DejaVu Sans Mono / Bold. |
 | `inittab` | `::respawn` for both programs, shell on tty2. |
+| `neofetch`, `fastfetch` | The mark and the machine's vitals, in POSIX sh. The Pi image bundles the real neofetch and fastfetch as ARMv6 builds; this guest has no bash, so these are small equivalents reading `/proc` and `/tmp/lxos-state`. |
 
 ## The panel protocol
 
@@ -54,7 +55,15 @@ debugfs -w -R "write inittab /etc/inittab"
 e2fsck -fn rootfs.bin
 ```
 
-Three things that cost an afternoon, recorded so they cost nothing next time:
+## What the shell has
+
+`sh`, and BusyBox's applets: `ls ps free df top vi less watch grep sed awk sha256sum wget` and the rest —
+plus `neofetch` and `fastfetch`. There is **no `screen`**: GNU screen 4.9.1 builds and starts, but its
+termcap lookup fails against a 6 MB ramdisk with no terminfo database, and a multiplexer on a single
+80×24 serial console buys nothing anyway. Rebuilding ncurses with `--with-fallbacks=vt100,linux` would fix
+it, at about 2 MB of the guest image.
+
+## Three things that cost an afternoon, recorded so they cost nothing next time:
 
 - The ramdisk must be **larger than 4 MB** and the kernel line must say
   `ramdisk_size=<kilobytes>`, otherwise the kernel refuses to mount it.
