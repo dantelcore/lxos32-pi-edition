@@ -43,9 +43,12 @@ Two pages, and both say plainly what they are:
 
 - **[Run the x86 build for real](https://dantelcore.github.io/lxos32-pi-edition/demo/emulator/)** —
   a real Linux kernel and the LXOS console layer booting inside **v86**, a 32-bit x86
-  emulator in WebAssembly. Real keystrokes, real menus, `/tmp/HEALTH.txt` written by the
-  guest itself. It is the **x86 build of the console layer**, not the Raspberry Pi image:
-  that one is ARMv6 and cannot run in a browser at any sensible speed.
+  emulator in WebAssembly. The **250 × 122 e-paper panel** and the console, both live:
+  the panel is composed by a program inside the guest and its pixels are shipped out of
+  the emulated serial port, and taps on it become the same keys a finger would press.
+  Real keystrokes, real menus, `/tmp/HEALTH.txt` written by the guest itself. It is the
+  **x86 build of the console layer**, not the Raspberry Pi image: that one is ARMv6 and
+  cannot run in a browser at any sensible speed.
 - **[Walk through the interface](https://dantelcore.github.io/lxos32-pi-edition/demo/)** —
   a simulation, about 20 KB of HTML and JavaScript, no kernel: the EASY desktop, the NORMAL
   session, the EXPERT terminal and the P‑T‑N‑D panel, clickable.

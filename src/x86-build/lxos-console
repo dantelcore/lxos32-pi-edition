@@ -1,0 +1,165 @@
+#!/bin/sh
+# lxos-console — the LXOS32 console layer, x86 build.
+# Runs inside the emulated machine. No X, no browser: text only.
+
+VERSION="1.X Release 1"
+MODE="EASY"
+P=0; T=0; N=0; D=0
+OUT=/tmp
+
+# the rootfs arrives read-only; make it writable so HEALTH.txt can be produced
+mount -o remount,rw / 2>/dev/null || true
+mkdir -p $OUT 2>/dev/null
+
+key() { dd bs=1 count=1 2>/dev/null; }
+
+# single keypresses, not lines: canonical mode would wait for Enter
+tty_setup() {
+  stty -echo -icanon min 1 time 0 2>/dev/null
+}
+tty_restore() {
+  stty echo icanon 2>/dev/null
+}
+trap 'tty_restore; exit 0' INT TERM
+
+clear_screen() { printf '\033[2J\033[H'; }
+hide_cursor()  { printf '\033[?25l'; }
+show_cursor()  { printf '\033[?25h'; }
+
+row() { printf '            |%-26s|\n' "$1"; }
+
+panel_line() {
+  code="$P$T$N$D"
+  if [ "$code" = "0000" ]; then word="ok"; else word="check"; fi
+  printf '  LXOS32 1.X   mode %-6s   panel\n' "$MODE"
+  printf '            %s\n' '+--------------------------+'
+  row " P $P    T $T    N $N    D $D"
+  row " code $code   $word"
+  printf '            %s\n' '+--------------------------+'
+  # the e-paper panel process draws from this, the way the HAT does on the real board
+  printf '%s %s %s %s %s %s\n' "$MODE" "$P" "$T" "$N" "$D" "$word" > $OUT/lxos-state 2>/dev/null
+}
+
+write_health() {
+  {
+    echo "LXOS32 $VERSION"
+    echo "panel=$P touch=$T network=$N desktop=$D"
+    echo "state=$MODE"
+    echo "code=$P$T$N$D"
+    printf 'panel  : %s\n' "$(tail -2 /tmp/lxos-panel.log 2>/dev/null | tr '\n' ' ')"
+  } > $OUT/HEALTH.txt 2>/dev/null
+}
+
+banner() {
+  clear_screen
+  printf '\033[1m'
+  printf '  LXOS32  %s  —  Lightweight X11 Operating System (console build)\n' "$VERSION"
+  printf '\033[0m'
+  printf '  Raspberry Pi layer simulated on x86 · mouse-only design, keyboard here\n'
+  printf '  ----------------------------------------------------------------------\n\n'
+}
+
+menu_easy() {
+  printf '  What do you want to do?\n\n'
+  printf '    1  News           5  Music\n'
+  printf '    2  YouTube        6  Photos\n'
+  printf '    3  Email          7  Files on the SD card\n'
+  printf '    4  Internet       8  Settings\n\n'
+}
+
+menu_normal() {
+  printf '  Menu                                    mode: NORMAL\n\n'
+  printf '    1  News            6  Photos\n'
+  printf '    2  YouTube         7  Files  (boot partition)\n'
+  printf '    3  Email           8  Settings\n'
+  printf '    4  Internet        9  Health report\n'
+  printf '    5  Music           s  Shell\n\n'
+}
+
+menu_expert() {
+  printf '  Tools                                   mode: EXPERT\n\n'
+  printf '    s  Shell           h  Health report      m  Modes\n'
+  printf '    i  Identity        l  Session explain    b  Benchmark\n'
+  printf '    1  News            2  YouTube            7  Files\n\n'
+}
+
+card() {
+  # $1 title, $2 body, $3 note
+  clear_screen
+  printf '\n  +----------------------------------------------------------------+\n'
+  printf '  |  %-62s|\n' "$1"
+  printf '  +----------------------------------------------------------------+\n\n'
+  echo "  $2" | fold -s -w 64 | sed 's/^/  /'
+  printf '\n'
+  echo "  On the device: $3" | fold -s -w 64 | sed 's/^/  /'
+  printf '\n  press any key to go back\n'
+  key >/dev/null
+}
+
+session_explain() {
+  clear_screen
+  printf '\n  $ lxos-session --explain\n\n'
+  printf '    mode source    : /boot/firmware/MODES.txt\n'
+  printf '    mode           : %s\n' "$(echo $MODE | tr 'A-Z' 'a-z')"
+  printf '    tty1 runs      : lxos-console (x86 build; on the Pi: lxos-easy)\n'
+  printf '    e-ink          : not present on x86 — panel state shown above\n'
+  printf '    health code    : %s%s%s%s\n\n' "$P" "$T" "$N" "$D"
+  printf '  press any key to go back\n'
+  key >/dev/null
+}
+
+health_report() {
+  write_health
+  clear_screen
+  printf '\n  $ cat /tmp/HEALTH.txt\n\n'
+  sed 's/^/    /' $OUT/HEALTH.txt 2>/dev/null || printf '    (not writable)\n'
+  printf '\n  Digit meanings: 0 correct · 1 warning · 2 failure · 3 absent\n'
+  printf '  On the real device this file lands on the FAT boot partition.\n\n'
+  printf '  press any key to go back\n'
+  key >/dev/null
+}
+
+tty_setup
+while :; do
+  hide_cursor
+  banner
+  panel_line
+  printf '\n'
+  case "$MODE" in
+    EASY)   menu_easy ;;
+    NORMAL) menu_normal ;;
+    EXPERT) menu_expert ;;
+  esac
+  printf '  ----------------------------------------------------------------------\n'
+  printf '  keys: 1-9 choose · e easy · n normal · x expert · q quit\n'
+  printf '        p / t / v / d bump one P-T-N-D digit\n'
+  printf '  > '
+  show_cursor
+
+  case "$(key)" in
+    1) card "News" "NetSurf opens the front page, scaled for a small display. One column, no scripts." "netsurf-gtk in kiosk mode" ;;
+    2) card "YouTube" "NetSurf cannot decode video on ARMv6 (no NEON). lxos-yt hands the stream to mpv instead." "yt-dlp -> mpv, software decoding" ;;
+    3) card "Email" "One inbox, one folder, big rows. No threads, no labels, no settings tree." "lightweight mail client" ;;
+    4) card "Internet" "Three tabs maximum. Pages that need JavaScript get a plain-text fallback." "netsurf-gtk, JS off by default" ;;
+    5) card "Music" "Play and skip. Nothing else on the screen, so nothing can be pressed by mistake." "mpv with a four-button surface" ;;
+    6) card "Photos" "One photo at a time, full width, an arrow on each side." "directory scan of the mounted card" ;;
+    7) card "Files" "The FAT boot partition: SESSION, MODES.txt, VNC, HEALTH.txt. Edit a text file, reboot, and the machine has changed." "the card is the control surface" ;;
+    8) card "Settings" "Three modes, three buttons. There is nothing else to configure here." "writing one word to /boot/firmware/MODES.txt" ;;
+    9) health_report ;;
+    e) MODE="EASY" ;;
+    n) MODE="NORMAL" ;;
+    x) MODE="EXPERT" ;;
+    m) MODE="EASY" ;;
+    s) clear_screen; show_cursor; printf '\n  LXOS32 shell — type exit to return\n\n'; /bin/sh; ;;
+    h) health_report ;;
+    i) card "Identity" "LXOS32, Lightweight X11 Operating System. Built for a 2002 ThinkPad question, shipped for a Pi Zero W." "uname -a on the real device" ;;
+    l) session_explain ;;
+    b) card "Benchmark" "lxos-bench runs a prime loop, sha256, tmpfs, disk and sysbench. No Geekbench: there is no ARMv6 build." "sudo lxos-bench" ;;
+    p) P=$(( (P + 1) % 4 )) ;;
+    t) T=$(( (T + 1) % 4 )) ;;
+    v) N=$(( (N + 1) % 4 )) ;;
+    d) D=$(( (D + 1) % 4 )) ;;
+    q) clear_screen; show_cursor; tty_restore; printf '\n  console closed. The panel keeps showing %s%s%s%s.\n\n' "$P" "$T" "$N" "$D"; exit 0 ;;
+  esac
+  write_health
+done

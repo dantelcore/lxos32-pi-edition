@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LXOS32 in your browser — real emulation (x86 build)</title>
-<meta name="description" content="Boot LXOS32's console layer in the browser, emulated with v86. The x86 build of LXOS32 running for real — not a mock-up.">
+<meta name="description" content="Boot LXOS32 in the browser with v86: a real Linux kernel, the real console layer, and the 250x122 e-paper panel composed by a program inside the guest. The x86 build — not the Pi image.">
 <style>
   :root{
     --cream:#f2f1ec; --ink:#111111; --red:#d7261e; --muted:#56544d; --line:#d8d6cd;
@@ -23,17 +23,25 @@
   a{color:var(--red);text-decoration:none}a:hover{text-decoration:underline}
 
   .device{background:#242422;border-radius:14px;padding:16px;margin-top:24px;box-shadow:0 18px 40px rgba(0,0,0,.22)}
-  .bezel{background:#0d0d0c;border-radius:6px;padding:10px}
+  .bezel{background:#0d0d0c;border-radius:6px;padding:14px}
 
-  /* the screen: our own terminal renderer, fed by the guest's serial port */
+  /* the panel: 250x122, 1 bit per pixel, exactly what the guest composed */
+  #panel{display:block;width:100%;height:auto;image-rendering:pixelated;background:#f4f1e8;
+         border-radius:2px;cursor:pointer;touch-action:manipulation}
+  #panel.idle{opacity:.35}
+  .caption{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;margin:10px 2px 0;
+           font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:#9d9a92}
+  .caption b{color:#e8e6df;font-weight:700}
+  .caption .right{margin-left:auto;text-transform:none;letter-spacing:0;font-size:12px;color:#8e8b84}
+
+  .console{margin-top:16px}
   #term{background:#000;border-radius:3px;outline:none;cursor:text;overflow:auto;
-        height:min(58vh,470px);padding:10px 12px;border:2px solid transparent}
+        height:min(40vh,340px);padding:10px 12px;border:2px solid transparent}
   #term:focus{border-color:#3a3a36}
-  #termtext{margin:0;white-space:pre;font:13.5px/1.42 var(--mono);color:#e8e6df;
-            text-shadow:0 0 1px rgba(232,230,223,.35)}
+  #termtext{margin:0;white-space:pre;font:13px/1.4 var(--mono);color:#e8e6df}
   .cur{background:#e8e6df;color:#000}
 
-  .bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:16px;row-gap:10px}
+  .bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:16px}
   button.power{border:0;background:var(--red);color:#fff;font-weight:700;font-family:var(--sans);font-size:14px;
                padding:12px 22px;border-radius:3px;cursor:pointer;letter-spacing:.03em}
   button.power:disabled{background:#b6b3a8;cursor:default}
@@ -64,17 +72,31 @@
   </header>
 
   <div class="device">
+
     <div class="bezel">
-      <div id="term" tabindex="0" role="textbox" aria-label="LXOS32 emulated terminal">
-        <pre id="termtext"></pre>
-      </div>
+      <canvas id="panel" class="idle" width="250" height="122" role="img"
+              aria-label="LXOS32 e-paper panel, 250 by 122 pixels"></canvas>
     </div>
+    <div class="caption">
+      <span><b>2.13″ e-paper</b> · 250 × 122 · composed inside the guest</span>
+      <span class="right">tap a digit to bump it · tap a mode to switch</span>
+    </div>
+
+    <div class="console">
+      <div class="bezel">
+        <div id="term" tabindex="0" role="textbox" aria-label="LXOS32 emulated serial console">
+          <pre id="termtext"></pre>
+        </div>
+      </div>
+      <div class="caption"><span><b>serial console</b> · /dev/console at 115200</span></div>
+    </div>
+
     <div class="bar">
       <button class="power" id="power">Power on</button>
-      <div class="status" id="status">idle · 5 MB guest image, nothing downloaded yet</div>
+      <div class="status" id="status">idle · 7 MB guest image, nothing downloaded yet</div>
       <div class="keys">
-        click the screen, then <b>1</b>–<b>9</b> choose · <b>e</b> / <b>n</b> / <b>x</b> switch mode ·
-        <b>p</b> <b>t</b> <b>n</b> <b>d</b> bump a digit · <b>h</b> health report · <b>q</b> relaunch
+        click the panel or the console, then <b>1</b>–<b>9</b> choose · <b>e</b> / <b>n</b> / <b>x</b> switch mode ·
+        <b>p</b> <b>t</b> <b>v</b> <b>d</b> bump a digit · <b>h</b> health report · <b>q</b> relaunch
       </div>
     </div>
   </div>
@@ -82,23 +104,28 @@
   <div class="cols">
     <div>
       <h4>What is actually running</h4>
-      <p>A real Linux kernel booting a real rootfs inside <b>v86</b>, a 32-bit x86 emulator written in
-         WebAssembly. Inside it is <code>/lxos/lxos-console</code> — the LXOS console layer: EASY, NORMAL and
-         EXPERT menus, the P‑T‑N‑D health code, and <code>/tmp/HEALTH.txt</code> written by the system itself.</p>
-      <p>The guest has its console on the emulated serial port; this page paints those bytes into the screen
-         above and forwards your keystrokes back down the same port. Kernel <b>2.6.34</b>, ext2 ramdisk,
-         128 MB of emulated RAM, no hardware acceleration — the guest interprets every instruction, which is
-         why the first prompt takes a few seconds.</p>
+      <p>A real Linux kernel and a real rootfs inside <b>v86</b>, a 32-bit x86 emulator written in
+         WebAssembly. Inside it: <code>/lxos/lxos-console</code>, the LXOS console layer, and
+         <code>/lxos/lxos-panel</code>, the program that composes the e-paper frame — the same 250 × 122
+         geometry, the same four digits, the same fonts.</p>
+      <p>No display hardware exists under emulation, so that program is the panel's other half: it packs the
+         frame to 1 bit per pixel, base64-encodes it, and writes it out of the emulated serial port.
+         <code>ESC ] LXF;… BEL</code> on the wire, decoded here and put on the canvas. Every pixel above came
+         out of the guest, and a frame is only sent when the picture changes — which is what an e-paper
+         refresh costs on the real thing.</p>
+      <p>The console runs on the same serial line: the text below is the guest's bytes, your keystrokes go
+         back down it, and taps on the panel become the same keys the touch controller would produce.
+         Kernel <b>2.6.34</b>, 128 MB of emulated RAM, boot in about seven seconds.</p>
     </div>
     <div>
       <h4>Why this is the x86 build, not the Pi image</h4>
-      <p>The Raspberry Pi image is <b>ARMv6</b> and 4.4 GB uncompressed. v86 emulates x86 only. ARM emulation in
-         the browser does exist (QEMU compiled to WebAssembly), but a Pi Zero W image expects e‑ink hardware
-         over SPI and a 2.13″ panel as its display — there is no sensible screen to show, and GitHub cannot
-         serve a 4.4 GB file.</p>
-      <p>So this page runs the <b>x86 console build</b> of the same layer, and says so. Same menus, same health
-         code, same configuration-by-text-file idea. If it were pretending to be the Pi image, that would be a
-         lie, and this project does not do those.</p>
+      <p>The Raspberry Pi image is <b>ARMv6</b> and 4.4 GB uncompressed. v86 emulates x86 only. ARM emulation
+         in the browser does exist (QEMU compiled to WebAssembly), but a Pi Zero W image wants the e-paper
+         panel driven over SPI and its desktop over HDMI or VNC — neither is something a browser emulator can
+         give it, and GitHub cannot serve a 4.4 GB file.</p>
+      <p>So this page runs the <b>x86 console build</b> of the same layer, and says so. The panel is drawn by
+         a program on the guest, not by the panel daemon on the Pi, and the transport is an emulated serial
+         port rather than SPI. Same idea, different machine, no pretending.</p>
     </div>
   </div>
 </div>
@@ -106,8 +133,33 @@
 <script src="v86/libv86.js"></script>
 <script>
 /* ------------------------------------------------------------------
+   The panel: 250x122, 1 bit per pixel, arriving from the guest.
+   ------------------------------------------------------------------ */
+const PAPER = "#f4f1e8", INK = "#14140f";
+const panelEl = document.getElementById("panel");
+const pctx = panelEl.getContext("2d");
+const pimg = pctx.createImageData(250, 122);
+
+function paintPanel(b64){
+  let bytes;
+  try { bytes = atob(b64); } catch (e) { return; }
+  if (bytes.length * 8 < 250 * 122) return;
+
+  const d = pimg.data;
+  for (let i = 0, bit = 0; i < 250 * 122; i++, bit++){
+    const on = (bytes.charCodeAt(bit >> 3) >> (7 - (bit & 7))) & 1;
+    const o = i * 4;
+    d[o]     = on ? 0x14 : 0xf4;
+    d[o + 1] = on ? 0x14 : 0xf1;
+    d[o + 2] = on ? 0x0f : 0xe8;
+    d[o + 3] = 255;
+  }
+  pctx.putImageData(pimg, 0, 0);
+  panelEl.classList.remove("idle");
+}
+
+/* ------------------------------------------------------------------
    A 80x24 terminal for the guest's serial console.
-   Handles the handful of control sequences the LXOS console emits.
    ------------------------------------------------------------------ */
 const COLS = 80, ROWS = 24;
 const termEl  = document.getElementById("term");
@@ -115,15 +167,10 @@ const textEl  = document.getElementById("termtext");
 const statusEl = document.getElementById("status");
 
 let grid = Array.from({ length: ROWS }, () => new Array(COLS).fill(" "));
-let curX = 0, curY = 0, curVisible = true, dirty = true, blinkOwner = null;
+let curX = 0, curY = 0, curVisible = true, dirty = true;
 let decoder = new TextDecoder("utf-8");
-let state = "text", csi = "";
+let state = "text", csi = "", osc = "";
 
-function scrollUp(){
-  grid.shift();
-  grid.push(new Array(COLS).fill(" "));
-  if (curY > 0) curY--;
-}
 function putChar(ch){
   if (curX >= COLS){ curX = 0; curY++; }
   if (curY >= ROWS){ grid.shift(); grid.push(new Array(COLS).fill(" ")); curY = ROWS - 1; }
@@ -164,7 +211,7 @@ function applyCSI(body, final){
     case "B": curY = Math.min(ROWS - 1, curY + (n(0) || 1)); break;
     case "C": curX = Math.min(COLS - 1, curX + (n(0) || 1)); break;
     case "D": curX = Math.max(0, curX - (n(0) || 1)); break;
-    case "m": break;                                   /* colours: guest sends none */
+    case "m": break;
     case "h": case "l": if (priv && body.includes("25")) curVisible = final === "h"; break;
     default: break;
   }
@@ -174,7 +221,7 @@ function feed(str){
   for (const ch of str){
     if (state === "esc"){
       if (ch === "["){ state = "csi"; csi = ""; }
-      else if (ch === "]"){ state = "osc"; }
+      else if (ch === "]"){ state = "osc"; osc = ""; }
       else { state = "text"; }
       continue;
     }
@@ -185,7 +232,14 @@ function feed(str){
       continue;
     }
     if (state === "osc"){
-      if (ch === "\u0007") state = "text";
+      if (ch === "\u0007"){
+        if (osc.startsWith("LXF;")) paintPanel(osc.slice(4));   /* a panel frame */
+        state = "text"; osc = "";
+      } else if (osc.length < 6000){
+        osc += ch;
+      } else {
+        state = "text"; osc = "";      /* a truncated frame must not eat the console */
+      }
       continue;
     }
     if (ch === "\u001b"){ state = "esc"; continue; }
@@ -223,6 +277,7 @@ setInterval(() => requestAnimationFrame(paint), 120);
 const powerBtn = document.getElementById("power");
 let emulator = null;
 function setStatus(t){ statusEl.textContent = t; }
+function send(key){ if (emulator) emulator.serial0_send(key); }
 
 powerBtn.addEventListener("click", () => {
   if (emulator) return;
@@ -236,18 +291,20 @@ powerBtn.addEventListener("click", () => {
        or the ramdisk copy throws "offset is out of bounds". */
     memory_size: 128 * 1024 * 1024,
     bios:     { url: "v86/seabios.bin" },
-    vga_bios: { url: "v86/vgabios.bin" },
     bzimage:  { url: "assets/lxos-x86.kernel" },
     initrd:   { url: "assets/lxos-x86.rootfs" },
-    cmdline:  "root=/dev/ram0 console=ttyS0,115200 loglevel=3 quiet",
+    /* ramdisk_size must cover the 6 MB initrd: the kernel's default ram disk
+       is 4 MB and refuses to mount anything larger. */
+    cmdline:  "root=/dev/ram0 console=ttyS0,115200 loglevel=3 quiet ramdisk_size=6144",
     autostart: true
   });
+  window.__emu = emulator;      /* so the machine can be poked from the console */
 
   let guestLive = false;
   emulator.add_listener("serial0-output-byte", byte => {
     if (!guestLive){
       guestLive = true;
-      setStatus("running · click the screen and type");
+      setStatus("running · click the panel or the console");
       powerBtn.textContent = "Running";
     }
     feed(decoder.decode(new Uint8Array([byte]), { stream: true }));
@@ -259,15 +316,37 @@ powerBtn.addEventListener("click", () => {
   });
   emulator.add_listener("download-error", () => setStatus("download failed — reload the page"));
   emulator.add_listener("emulator-started", () => setStatus("booting the kernel…"));
-  emulator.add_listener("emulator-ready", () => {
-    setStatus("running · click the screen and type");
-    termEl.focus();
-  });
+});
+
+/* ------------------------------------------------------------------
+   Taps on the panel. These rectangles mirror lxos-panel.c, so a tap
+   lands on the pixels that are actually drawn there.
+   ------------------------------------------------------------------ */
+function tapToKey(cx, cy){
+  const r = panelEl.getBoundingClientRect();
+  const x = (cx - r.left) / r.width * 250;
+  const y = (cy - r.top) / r.height * 122;
+
+  for (let i = 0; i < 4; i++){                       /* the big digits */
+    const x0 = 24 + i * 56 - 5;
+    if (x >= x0 && x <= x0 + 18 && y >= 45 && y <= 77) return "ptvd"[i];
+  }
+  if (y >= 99 && y <= 118){                          /* the mode pills */
+    if (x >= 8 && x <= 82) return "e";
+    if (x >= 87 && x <= 161) return "n";
+    if (x >= 166 && x <= 240) return "x";
+  }
+  return null;
+}
+
+panelEl.addEventListener("click", e => {
+  const key = tapToKey(e.clientX, e.clientY);
+  if (key){ send(key); termEl.focus({ preventScroll: true }); }
 });
 
 /* keystrokes → guest serial port */
 termEl.addEventListener("keydown", e => {
-  if (!emulator){ return; }
+  if (!emulator) return;
   let out = null;
   const k = e.key;
   if (k === "Enter") out = "\r";
@@ -282,7 +361,7 @@ termEl.addEventListener("keydown", e => {
   else if (k.length === 1 && !e.metaKey) out = k;
   if (out !== null){
     e.preventDefault();
-    emulator.serial0_send(out);
+    send(out);
   }
 });
 termEl.addEventListener("click", () => termEl.focus());

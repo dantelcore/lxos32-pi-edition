@@ -1,0 +1,7 @@
+# LXOS32 x86 console build
+::sysinit:/bin/mount -t proc proc /proc
+::sysinit:/bin/mount -t sysfs sys /sys
+::respawn:-/lxos/lxos-console
+::respawn:-/lxos/lxos-panel
+tty2::askfirst:-/bin/sh
+::ctrlaltdel:/sbin/reboot -f
