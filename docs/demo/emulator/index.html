@@ -43,6 +43,11 @@
   #pick{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
   .pichint{font-size:11.5px;color:#8e8b84;letter-spacing:.02em}
   #panel.drop{outline:3px solid var(--red);outline-offset:2px}
+  .pastebar{display:flex;gap:8px;align-items:flex-start;margin-top:10px}
+  #paste{flex:1;font-family:var(--mono);font-size:12px;line-height:1.5;color:#e8e6df;background:#141412;
+         border:1px solid #4d4d47;border-radius:3px;padding:8px 10px;resize:vertical;min-height:44px}
+  #paste:focus{outline:none;border-color:var(--red)}
+  #paste::placeholder{color:#7d7a73}
 
   .console{margin-top:16px}
   #term{background:#000;border-radius:3px;outline:none;cursor:text;overflow:auto;
@@ -105,6 +110,11 @@
         </div>
       </div>
       <div class="caption"><span><b>serial console</b> · /dev/console at 115200</span></div>
+      <div class="pastebar">
+        <textarea id="paste" rows="2" spellcheck="false" autocomplete="off"
+          placeholder="Paste a command here — Ctrl+V or right-click paste. One line or a whole script; it is typed into the guest at a speed its tty can keep up with."></textarea>
+        <button id="pastego" class="picbtn" type="button">Type it</button>
+      </div>
     </div>
 
     <div class="bar">
@@ -136,6 +146,10 @@
          scales it to 250 × 122, dithers it to one bit and pushes the bytes into the guest over its second
          serial port (COM2). <code>/lxos/lxos-panel</code> receives them and does the rest — the picture you
          then see is the frame the guest sends back, not one drawn here. <em>Back to status</em> returns it.</p>
+      <p>You can paste into it. Click the box under the terminal, paste, and the text is typed into the
+         guest in slices — a clipboard dump at full speed overruns the tty buffer, and a shell script with one
+         dropped byte in it is worse than no script at all. Multi-line scripts work: the shell keeps reading
+         with a <code>&gt;</code> continuation prompt until you close the block.</p>
       <p>Press <code>x</code> for EXPERT, then <code>s</code>, and you are in a shell:
          <code>neofetch</code> (and <code>fastfetch</code>), <code>ls</code>, <code>ps</code>,
          <code>free</code>, <code>df</code>, <code>top</code>, <code>vi</code>, <code>less</code> — BusyBox,
@@ -454,6 +468,63 @@ function tapToKey(cx, cy){
 panelEl.addEventListener("click", e => {
   const key = tapToKey(e.clientX, e.clientY);
   if (key){ send(key); termEl.focus({ preventScroll: true }); }
+});
+
+/* ------------------------------------------------------------------
+   Paste. The console is a serial line with a small input buffer, so a
+   clipboard dump at full speed loses bytes — and a shell script with one
+   dropped character is worse than no script at all. Feed it in slices.
+   ------------------------------------------------------------------ */
+const pasteBox = document.getElementById("paste");
+let pasting = false;
+
+function pasteText(text){
+  if (!text) return;
+  if (!emulator){ setStatus("power on first"); termEl.focus(); return; }
+  const wire = text.replace(/\r\n?/g, "\n").replace(/\n/g, "\r");
+  let i = 0;
+  pasting = true;
+  termEl.focus({ preventScroll: true });
+  setStatus("typing " + text.length + " characters into the guest…");
+  (function step(){
+    if (!emulator){ pasting = false; return; }
+    if (i >= wire.length){
+      pasting = false;
+      setStatus("running · pasted " + text.length + " characters");
+      return;
+    }
+    send(wire.slice(i, i + 24));
+    i += 24;
+    setTimeout(step, 12);
+  })();
+}
+
+/* the reliable path: paste into the box, it goes straight out */
+pasteBox.addEventListener("paste", () => {
+  setTimeout(() => {
+    const t = pasteBox.value;
+    pasteBox.value = "";
+    pasteText(t);
+  }, 0);
+});
+document.getElementById("pastego").addEventListener("click", () => {
+  const t = pasteBox.value;
+  pasteBox.value = "";
+  pasteText(t);
+});
+
+/* Ctrl+V on the console itself, when the browser will give us the clipboard */
+termEl.addEventListener("keydown", e => {
+  if (e.key === "v" && (e.ctrlKey || e.metaKey)){
+    e.preventDefault();
+    if (navigator.clipboard && navigator.clipboard.readText){
+      navigator.clipboard.readText()
+        .then(t => { if (t) pasteText(t); else pasteBox.focus(); })
+        .catch(() => pasteBox.focus());
+    } else {
+      pasteBox.focus();
+    }
+  }
 });
 
 /* keystrokes → guest serial port */
