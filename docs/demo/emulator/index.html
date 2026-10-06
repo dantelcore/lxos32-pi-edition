@@ -119,6 +119,7 @@
 
     <div class="bar">
       <button class="power" id="power">Power on</button>
+      <button class="picbtn ghost" id="cycle" type="button">Power cycle</button>
       <div class="status" id="status">idle · 7 MB guest image, nothing downloaded yet</div>
       <div class="keys">
         click the panel or the console, then <b>1</b>–<b>9</b> choose · <b>e</b> / <b>n</b> / <b>x</b> switch mode ·
@@ -317,7 +318,7 @@ let emulator = null;
 function setStatus(t){ statusEl.textContent = t; }
 function send(key){ if (emulator) emulator.serial0_send(key); }
 
-powerBtn.addEventListener("click", () => {
+function boot(){
   if (emulator) return;
   powerBtn.disabled = true;
   setStatus("downloading kernel and rootfs…");
@@ -356,6 +357,31 @@ powerBtn.addEventListener("click", () => {
   });
   emulator.add_listener("download-error", () => setStatus("download failed — reload the page"));
   emulator.add_listener("emulator-started", () => setStatus("booting the kernel…"));
+}
+powerBtn.addEventListener("click", boot);
+
+/* A guest that has had its filesystem or its binaries destroyed cannot be
+   recovered from inside — there is no shell left to type into. Throw the
+   machine away and start a new one; the images come from the browser cache,
+   so this costs a couple of seconds rather than a download. */
+document.getElementById("cycle").addEventListener("click", () => {
+  if (!emulator){ boot(); return; }
+  try { emulator.destroy(); } catch (err) { /* already gone */ }
+  emulator = null;
+  window.__emu = null;
+
+  for (let y = 0; y < ROWS; y++) grid[y].fill(" ");
+  curX = 0; curY = 0; curVisible = true; dirty = true;
+  requestAnimationFrame(paint);
+
+  pctx.fillStyle = "#f4f1e8";
+  pctx.fillRect(0, 0, 250, 122);
+  panelEl.classList.add("idle");
+
+  powerBtn.disabled = false;
+  powerBtn.textContent = "Power on";
+  setStatus("power cycled · fresh 6 MB guest");
+  boot();
 });
 
 /* ------------------------------------------------------------------
