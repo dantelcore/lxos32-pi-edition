@@ -37,6 +37,19 @@ subsystem, each from `0` to `3`:
 **EASY** — eight plain-language buttons, large type, English and Spanish.
 **NORMAL** — the default desktop. **EXPERT** — full menu, terminal, raw tools.
 
+## Try it in the browser
+
+Two pages, and both say plainly what they are:
+
+- **[Run the x86 build for real](https://dantelcore.github.io/lxos32-pi-edition/demo/emulator/)** —
+  a real Linux kernel and the LXOS console layer booting inside **v86**, a 32-bit x86
+  emulator in WebAssembly. Real keystrokes, real menus, `/tmp/HEALTH.txt` written by the
+  guest itself. It is the **x86 build of the console layer**, not the Raspberry Pi image:
+  that one is ARMv6 and cannot run in a browser at any sensible speed.
+- **[Walk through the interface](https://dantelcore.github.io/lxos32-pi-edition/demo/)** —
+  a simulation, about 20 KB of HTML and JavaScript, no kernel: the EASY desktop, the NORMAL
+  session, the EXPERT terminal and the P‑T‑N‑D panel, clickable.
+
 ## Download
 
 - [Release 1.X Release 1](https://github.com/dantelcore/lxos32-pi-edition/releases/tag/v1.X-r1)

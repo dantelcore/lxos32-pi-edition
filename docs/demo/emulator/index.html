@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LXOS32 in your browser — real emulation (x86 build)</title>
+<meta name="description" content="Boot LXOS32's console layer in the browser, emulated with v86. The x86 build of LXOS32 running for real — not a mock-up.">
+<style>
+  :root{
+    --cream:#f2f1ec; --ink:#111111; --red:#d7261e; --muted:#56544d; --line:#d8d6cd;
+    --sans:"Liberation Sans","Helvetica Neue",Helvetica,Arial,system-ui,sans-serif;
+    --mono:"Liberation Mono","SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--cream);color:var(--ink);font-family:var(--sans)}
+  .wrap{max-width:1000px;margin:0 auto;padding:22px 20px 60px}
+  header{display:flex;flex-wrap:wrap;align-items:baseline;gap:14px;border-bottom:2px solid var(--ink);padding-bottom:12px}
+  .logo{font-weight:700;font-size:30px;letter-spacing:-.5px}.logo b{color:var(--red)}
+  .ver{font-size:12px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase}
+  .badge{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;border:1.5px solid var(--red);
+         color:var(--red);background:#fff5f4;border-radius:2px;padding:3px 7px}
+  header nav{margin-left:auto;display:flex;gap:18px;font-size:13px}
+  a{color:var(--red);text-decoration:none}a:hover{text-decoration:underline}
+
+  .device{background:#242422;border-radius:14px;padding:16px;margin-top:24px;box-shadow:0 18px 40px rgba(0,0,0,.22)}
+  .bezel{background:#0d0d0c;border-radius:6px;padding:10px}
+
+  /* the screen: our own terminal renderer, fed by the guest's serial port */
+  #term{background:#000;border-radius:3px;outline:none;cursor:text;overflow:auto;
+        height:min(58vh,470px);padding:10px 12px;border:2px solid transparent}
+  #term:focus{border-color:#3a3a36}
+  #termtext{margin:0;white-space:pre;font:13.5px/1.42 var(--mono);color:#e8e6df;
+            text-shadow:0 0 1px rgba(232,230,223,.35)}
+  .cur{background:#e8e6df;color:#000}
+
+  .bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:16px;row-gap:10px}
+  button.power{border:0;background:var(--red);color:#fff;font-weight:700;font-family:var(--sans);font-size:14px;
+               padding:12px 22px;border-radius:3px;cursor:pointer;letter-spacing:.03em}
+  button.power:disabled{background:#b6b3a8;cursor:default}
+  .status{font-family:var(--mono);font-size:12.5px;color:var(--muted)}
+  .keys{flex-basis:100%;font-size:12.5px;color:var(--muted);line-height:1.7}
+  .keys b{font-family:var(--mono);font-weight:700;color:#33322d}
+
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:30px;border-top:1px solid var(--line);padding-top:18px;
+        font-size:13.5px;line-height:1.62;color:#33322d}
+  @media(max-width:760px){.cols{grid-template-columns:1fr}}
+  .cols h4{margin:0 0 6px;font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+  .cols p{margin:0 0 10px}
+  code{font-family:var(--mono);font-size:12px;background:#fff;border:1px solid var(--line);border-radius:3px;padding:1px 5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="logo">LXOS<b>32</b></div>
+    <div class="ver">x86 console build · running for real</div>
+    <div class="badge">v86 emulation</div>
+    <nav>
+      <a href="../../">Docs</a>
+      <a href="../">Simulation</a>
+      <a href="https://github.com/dantelcore/lxos32-pi-edition">Repository</a>
+    </nav>
+  </header>
+
+  <div class="device">
+    <div class="bezel">
+      <div id="term" tabindex="0" role="textbox" aria-label="LXOS32 emulated terminal">
+        <pre id="termtext"></pre>
+      </div>
+    </div>
+    <div class="bar">
+      <button class="power" id="power">Power on</button>
+      <div class="status" id="status">idle · 5 MB guest image, nothing downloaded yet</div>
+      <div class="keys">
+        click the screen, then <b>1</b>–<b>9</b> choose · <b>e</b> / <b>n</b> / <b>x</b> switch mode ·
+        <b>p</b> <b>t</b> <b>n</b> <b>d</b> bump a digit · <b>h</b> health report · <b>q</b> relaunch
+      </div>
+    </div>
+  </div>
+
+  <div class="cols">
+    <div>
+      <h4>What is actually running</h4>
+      <p>A real Linux kernel booting a real rootfs inside <b>v86</b>, a 32-bit x86 emulator written in
+         WebAssembly. Inside it is <code>/lxos/lxos-console</code> — the LXOS console layer: EASY, NORMAL and
+         EXPERT menus, the P‑T‑N‑D health code, and <code>/tmp/HEALTH.txt</code> written by the system itself.</p>
+      <p>The guest has its console on the emulated serial port; this page paints those bytes into the screen
+         above and forwards your keystrokes back down the same port. Kernel <b>2.6.34</b>, ext2 ramdisk,
+         128 MB of emulated RAM, no hardware acceleration — the guest interprets every instruction, which is
+         why the first prompt takes a few seconds.</p>
+    </div>
+    <div>
+      <h4>Why this is the x86 build, not the Pi image</h4>
+      <p>The Raspberry Pi image is <b>ARMv6</b> and 4.4 GB uncompressed. v86 emulates x86 only. ARM emulation in
+         the browser does exist (QEMU compiled to WebAssembly), but a Pi Zero W image expects e‑ink hardware
+         over SPI and a 2.13″ panel as its display — there is no sensible screen to show, and GitHub cannot
+         serve a 4.4 GB file.</p>
+      <p>So this page runs the <b>x86 console build</b> of the same layer, and says so. Same menus, same health
+         code, same configuration-by-text-file idea. If it were pretending to be the Pi image, that would be a
+         lie, and this project does not do those.</p>
+    </div>
+  </div>
+</div>
+
+<script src="v86/libv86.js"></script>
+<script>
+/* ------------------------------------------------------------------
+   A 80x24 terminal for the guest's serial console.
+   Handles the handful of control sequences the LXOS console emits.
+   ------------------------------------------------------------------ */
+const COLS = 80, ROWS = 24;
+const termEl  = document.getElementById("term");
+const textEl  = document.getElementById("termtext");
+const statusEl = document.getElementById("status");
+
+let grid = Array.from({ length: ROWS }, () => new Array(COLS).fill(" "));
+let curX = 0, curY = 0, curVisible = true, dirty = true, blinkOwner = null;
+let decoder = new TextDecoder("utf-8");
+let state = "text", csi = "";
+
+function scrollUp(){
+  grid.shift();
+  grid.push(new Array(COLS).fill(" "));
+  if (curY > 0) curY--;
+}
+function putChar(ch){
+  if (curX >= COLS){ curX = 0; curY++; }
+  if (curY >= ROWS){ grid.shift(); grid.push(new Array(COLS).fill(" ")); curY = ROWS - 1; }
+  grid[curY][curX] = ch;
+  curX++;
+  dirty = true;
+}
+function newline(){
+  curX = 0; curY++;
+  if (curY >= ROWS){ grid.shift(); grid.push(new Array(COLS).fill(" ")); curY = ROWS - 1; }
+  dirty = true;
+}
+function clearLine(mode){
+  const row = grid[curY];
+  if (mode === 2){ row.fill(" "); }
+  else if (mode === 1){ for (let i = 0; i <= Math.min(curX, COLS - 1); i++) row[i] = " "; }
+  else { for (let i = curX; i < COLS; i++) row[i] = " "; }
+  dirty = true;
+}
+function applyCSI(body, final){
+  const priv = body.startsWith("?");
+  const params = (priv ? body.slice(1) : body).split(";");
+  const n = i => parseInt(params[i] || "0", 10) || 0;
+  switch (final){
+    case "H": case "f":
+      curY = Math.min(Math.max(n(0) || 1, 1), ROWS) - 1;
+      curX = Math.min(Math.max(n(1) || 1, 1), COLS) - 1;
+      break;
+    case "J":
+      if (n(0) === 2){ for (const r of grid) r.fill(" "); curX = 0; curY = 0; }
+      else for (let y = curY; y < ROWS; y++){
+        if (y === curY) clearLine(0);
+        else grid[y].fill(" ");
+      }
+      break;
+    case "K": clearLine(n(0)); break;
+    case "A": curY = Math.max(0, curY - (n(0) || 1)); break;
+    case "B": curY = Math.min(ROWS - 1, curY + (n(0) || 1)); break;
+    case "C": curX = Math.min(COLS - 1, curX + (n(0) || 1)); break;
+    case "D": curX = Math.max(0, curX - (n(0) || 1)); break;
+    case "m": break;                                   /* colours: guest sends none */
+    case "h": case "l": if (priv && body.includes("25")) curVisible = final === "h"; break;
+    default: break;
+  }
+  dirty = true;
+}
+function feed(str){
+  for (const ch of str){
+    if (state === "esc"){
+      if (ch === "["){ state = "csi"; csi = ""; }
+      else if (ch === "]"){ state = "osc"; }
+      else { state = "text"; }
+      continue;
+    }
+    if (state === "csi"){
+      csi += ch;
+      if (ch >= "@" && ch <= "~"){ applyCSI(csi.slice(0, -1), ch); state = "text"; csi = ""; }
+      else if (csi.length > 24){ state = "text"; csi = ""; }
+      continue;
+    }
+    if (state === "osc"){
+      if (ch === "\u0007") state = "text";
+      continue;
+    }
+    if (ch === "\u001b"){ state = "esc"; continue; }
+    if (ch === "\r"){ curX = 0; dirty = true; continue; }
+    if (ch === "\n"){ newline(); continue; }
+    if (ch === "\b"){ if (curX > 0) curX--; dirty = true; continue; }
+    if (ch === "\t"){ do { putChar(" "); } while (curX % 8); continue; }
+    if (ch < " "){ continue; }
+    putChar(ch);
+  }
+  requestAnimationFrame(paint);
+}
+
+function paint(){
+  if (!dirty) return;
+  dirty = false;
+  let out = "";
+  for (let y = 0; y < ROWS; y++){
+    let line = grid[y].join("");
+    if (curVisible && y === curY && curX < COLS){
+      const at = line[curX] || " ";
+      line = line.slice(0, curX) + "\u0001" + at + "\u0002" + line.slice(curX + 1);
+    }
+    out += (y ? "\n" : "") + line;
+  }
+  textEl.innerHTML = out
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/\u0001/g, '<span class="cur">').replace(/\u0002/g, "</span>");
+}
+setInterval(() => requestAnimationFrame(paint), 120);
+
+/* ------------------------------------------------------------------
+   The emulator
+   ------------------------------------------------------------------ */
+const powerBtn = document.getElementById("power");
+let emulator = null;
+function setStatus(t){ statusEl.textContent = t; }
+
+powerBtn.addEventListener("click", () => {
+  if (emulator) return;
+  powerBtn.disabled = true;
+  setStatus("downloading kernel and rootfs…");
+  feed("LXOS32 x86 console build\r\nstarting v86…\r\n\r\n");
+
+  emulator = new V86({
+    wasm_path: "v86/v86.wasm",
+    /* v86 places the initrd at guest address 64 MiB, so RAM must exceed that
+       or the ramdisk copy throws "offset is out of bounds". */
+    memory_size: 128 * 1024 * 1024,
+    bios:     { url: "v86/seabios.bin" },
+    vga_bios: { url: "v86/vgabios.bin" },
+    bzimage:  { url: "assets/lxos-x86.kernel" },
+    initrd:   { url: "assets/lxos-x86.rootfs" },
+    cmdline:  "root=/dev/ram0 console=ttyS0,115200 loglevel=3 quiet",
+    autostart: true
+  });
+
+  let guestLive = false;
+  emulator.add_listener("serial0-output-byte", byte => {
+    if (!guestLive){
+      guestLive = true;
+      setStatus("running · click the screen and type");
+      powerBtn.textContent = "Running";
+    }
+    feed(decoder.decode(new Uint8Array([byte]), { stream: true }));
+  });
+  emulator.add_listener("download-progress", e => {
+    const pct = e.total ? Math.round(e.loaded / e.total * 100) : 0;
+    setStatus("downloading " + (e.loaded / 1048576).toFixed(1) + " MB" +
+              (e.total ? " / " + (e.total / 1048576).toFixed(1) + " MB (" + pct + "%)" : ""));
+  });
+  emulator.add_listener("download-error", () => setStatus("download failed — reload the page"));
+  emulator.add_listener("emulator-started", () => setStatus("booting the kernel…"));
+  emulator.add_listener("emulator-ready", () => {
+    setStatus("running · click the screen and type");
+    termEl.focus();
+  });
+});
+
+/* keystrokes → guest serial port */
+termEl.addEventListener("keydown", e => {
+  if (!emulator){ return; }
+  let out = null;
+  const k = e.key;
+  if (k === "Enter") out = "\r";
+  else if (k === "Backspace") out = "\u007f";
+  else if (k === "Tab") out = "\t";
+  else if (k === "Escape") out = "\u001b";
+  else if (k === "ArrowUp") out = "\u001b[A";
+  else if (k === "ArrowDown") out = "\u001b[B";
+  else if (k === "ArrowRight") out = "\u001b[C";
+  else if (k === "ArrowLeft") out = "\u001b[D";
+  else if (e.ctrlKey && k.length === 1) out = String.fromCharCode(k.toUpperCase().charCodeAt(0) - 64);
+  else if (k.length === 1 && !e.metaKey) out = k;
+  if (out !== null){
+    e.preventDefault();
+    emulator.serial0_send(out);
+  }
+});
+termEl.addEventListener("click", () => termEl.focus());
+</script>
+</body>
+</html>

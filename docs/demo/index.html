@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LXOS32 — Try it (simulation)</title>
+<meta name="description" content="An interactive simulation of LXOS32 1.X Release 1: the EASY, NORMAL and EXPERT modes and the P-T-N-D e-paper health panel. Not an emulator.">
+<style>
+  :root{
+    --cream:#f2f1ec; --ink:#111111; --red:#d7261e; --muted:#56544d;
+    --line:#d8d6cd; --panel:#e9e7de; --screen:#1b1b18;
+    --sans: "Liberation Sans", "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
+    --mono: "Liberation Mono", "SF Mono", Menlo, Consolas, monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--cream);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+  a{color:var(--red);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:1180px;margin:0 auto;padding:22px 20px 64px}
+
+  /* ---------- header ---------- */
+  header{display:flex;flex-wrap:wrap;align-items:baseline;gap:14px;border-bottom:2px solid var(--ink);padding-bottom:12px}
+  .logo{font-weight:700;font-size:30px;letter-spacing:-.5px}
+  .logo b{color:var(--red)}
+  .ver{font-size:12px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase}
+  .badge{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;
+         border:1.5px solid var(--ink);border-radius:2px;padding:3px 7px;background:#fffdf5}
+  .badge.warn{border-color:var(--red);color:var(--red);background:#fff5f4}
+  header nav{margin-left:auto;display:flex;gap:18px;font-size:13px}
+  nav a.go{font-weight:700}
+
+  /* ---------- layout ---------- */
+  .stage{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:26px;margin-top:26px;align-items:start}
+  @media (max-width:900px){ .stage{grid-template-columns:1fr} }
+
+  /* ---------- device ---------- */
+  .device{background:#242422;border-radius:14px;padding:16px 16px 26px;box-shadow:0 18px 40px rgba(0,0,0,.22);position:relative}
+  .device:after{content:"";position:absolute;left:22%;right:22%;bottom:8px;height:6px;border-radius:50%;background:rgba(0,0,0,.35);filter:blur(3px)}
+  .screen{position:relative;background:var(--cream);border-radius:6px;height:430px;overflow:hidden;
+          display:flex;flex-direction:column;box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)}
+  @media (max-width:640px){ .screen{height:360px} }
+
+  .titlebar{display:flex;align-items:center;gap:10px;padding:7px 12px;background:#e7e5dc;
+            border-bottom:1px solid var(--line);font-size:12px;color:var(--muted);flex:0 0 auto}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--red)}
+  .titlebar .spacer{margin-left:auto;font-family:var(--mono)}
+
+  .view{flex:1;overflow:auto;padding:16px}
+
+  /* boot */
+  #boot{padding:18px 20px;font-family:var(--mono);font-size:12.5px;line-height:1.65;color:#2a2a26;background:var(--cream)}
+  #boot .ok{color:#1d7a3c}
+  #boot .rd{color:var(--red)}
+  .cursor{display:inline-block;width:8px;height:13px;background:var(--ink);animation:blink 1s steps(1) infinite;vertical-align:-2px}
+  @keyframes blink{50%{opacity:0}}
+
+  /* easy mode tiles */
+  .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+  @media (max-width:700px){ .tiles{grid-template-columns:repeat(2,1fr)} }
+  .tile{background:#fff;border:2px solid var(--ink);border-radius:4px;padding:14px 10px;min-height:96px;
+        display:flex;flex-direction:column;justify-content:space-between;cursor:pointer;text-align:left;
+        font-family:var(--sans);transition:transform .08s ease, background .12s ease}
+  .tile:hover{background:#fffdf2;transform:translateY(-1px)}
+  .tile:active{transform:translateY(1px)}
+  .tile .ico{font-size:26px;line-height:1}
+  .tile .lbl{font-weight:700;font-size:15px}
+  .tile .sub{font-size:11px;color:var(--muted)}
+  .tile.red{background:var(--red);border-color:var(--red)}
+  .tile.red .lbl,.tile.red .sub,.tile.red .ico{color:#fff}
+
+  /* normal mode */
+  .normal{height:100%;display:flex;flex-direction:column}
+  .win{background:#fff;border:1px solid var(--line);border-radius:4px;box-shadow:0 6px 18px rgba(0,0,0,.10);
+       max-width:470px;margin:0 auto}
+  .win .bar{display:flex;align-items:center;gap:8px;background:#e7e5dc;border-bottom:1px solid var(--line);
+            padding:6px 10px;font-size:12px;font-weight:700}
+  .win .bar span{margin-left:auto;font-family:var(--mono);font-weight:400;color:var(--muted)}
+  .win pre{margin:0;padding:12px;font-family:var(--mono);font-size:12px;line-height:1.6;color:#2a2a26;white-space:pre-wrap}
+  .dock{margin-top:auto;display:flex;gap:8px;justify-content:center;padding-top:12px}
+  .dock .d{width:44px;height:44px;border:1.5px solid var(--line);border-radius:6px;background:#fff;
+           display:grid;place-items:center;font-size:18px;cursor:pointer}
+  .dock .d:hover{border-color:var(--ink)}
+
+  /* expert mode */
+  .term{height:100%;background:#141412;color:#e9e8e1;font-family:var(--mono);font-size:12.5px;
+        line-height:1.62;padding:14px 16px;overflow:auto;white-space:pre-wrap}
+  .term .p{color:#7fd08b}
+  .term .c{color:#9a968b}
+  .term .r{color:#ff8a80}
+
+  /* overlay card (tile result) */
+  .card{position:absolute;inset:0;background:rgba(17,17,17,.94);color:#f2f1ec;padding:26px;display:none;
+        flex-direction:column;justify-content:center;gap:10px;z-index:5}
+  .card.on{display:flex}
+  .card h3{margin:0;font-size:20px;color:#fff}
+  .card p{margin:0;font-size:14px;line-height:1.55;color:#e2e0d7;max-width:56ch}
+  .card .close{align-self:flex-start;margin-top:8px;background:var(--red);color:#fff;border:0;border-radius:3px;
+               padding:8px 14px;font-weight:700;font-family:var(--sans);cursor:pointer}
+
+  /* ---------- e-ink panel ---------- */
+  .eink{background:#242422;border-radius:12px;padding:12px;box-shadow:0 12px 28px rgba(0,0,0,.18)}
+  .eink .face{background:var(--panel);border-radius:3px;padding:10px;font-family:var(--mono);
+              border:1px solid #c9c6ba;position:relative}
+  .eink .face:before{content:"";position:absolute;inset:0;border-radius:3px;pointer-events:none;
+    background:repeating-linear-gradient(0deg,rgba(0,0,0,.020) 0 1px,transparent 1px 3px)}
+  .eink .top{display:flex;justify-content:space-between;font-size:11px;font-weight:700;letter-spacing:.04em;color:#22221e}
+  .digits{display:flex;justify-content:space-between;padding:12px 4px 4px}
+  .digit{text-align:center;flex:1;cursor:pointer;user-select:none}
+  .digit .lab{font-size:10px;font-weight:700;color:#5c5a52;letter-spacing:.1em}
+  .digit .val{font-size:40px;font-weight:700;line-height:1.05;color:#1c1c18}
+  .digit .val.bad{color:var(--red)}
+  .digit:hover .val{opacity:.72}
+  .eink .keys{display:flex;gap:6px;justify-content:center;margin-top:8px}
+  .eink .keys b{width:26px;height:26px;border-radius:50%;background:#3a3a37;box-shadow:inset 0 -2px 0 rgba(0,0,0,.4),
+                display:grid;place-items:center;color:#bdbcb5;font-size:10px;font-weight:700;font-family:var(--mono)}
+
+  .health{margin-top:14px;background:#fff;border:1px solid var(--line);border-radius:4px;padding:10px;
+          font-family:var(--mono);font-size:11px;line-height:1.55;color:#3a3a35;white-space:pre-wrap;min-height:86px}
+  .hint{font-size:11.5px;color:var(--muted);margin-top:10px;line-height:1.5}
+
+  /* ---------- controls ---------- */
+  .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:22px}
+  .mode{border:2px solid var(--ink);background:transparent;color:var(--ink);font-weight:700;font-size:13px;
+        padding:8px 16px;border-radius:3px;cursor:pointer;letter-spacing:.06em;font-family:var(--sans)}
+  .mode.on{background:var(--ink);color:var(--cream)}
+  .mode.red.on{background:var(--red);border-color:var(--red);color:#fff}
+  .ghost{border:1.5px solid var(--line);background:#fff;color:var(--muted);font-size:12.5px;padding:8px 12px;
+         border-radius:3px;cursor:pointer;font-family:var(--sans)}
+  .ghost:hover{border-color:var(--ink);color:var(--ink)}
+  .spacer{flex:1}
+
+  /* ---------- notes ---------- */
+  .note{margin-top:30px;border-top:1px solid var(--line);padding-top:16px;display:grid;
+        grid-template-columns:1fr 1fr;gap:22px;font-size:13px;line-height:1.6;color:#33322d}
+  @media (max-width:800px){ .note{grid-template-columns:1fr} }
+  .note h4{margin:0 0 6px;font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+  .note p{margin:0 0 8px}
+  kbd{font-family:var(--mono);font-size:11.5px;background:#fff;border:1px solid var(--line);border-bottom-width:2px;
+      border-radius:3px;padding:1px 5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="logo">LXOS<b>32</b></div>
+    <div class="ver">1.X Release 1 · Pi Edition</div>
+    <div class="badge warn">Simulation, not an emulator</div>
+    <nav>
+      <a href="https://github.com/dantelcore/lxos32-pi-edition">Repository</a>
+      <a href="https://github.com/dantelcore/lxos32-pi-edition/releases/tag/v1.X-r1">Download</a>
+      <a href="../">Docs</a>
+      <a href="emulator/" class="go">Run the x86 build &#8594;</a>
+    </nav>
+  </header>
+
+  <div class="stage">
+
+    <!-- ============ device ============ -->
+    <div>
+      <div class="device">
+        <div class="screen">
+          <div class="titlebar">
+            <span class="dot"></span>
+            <span id="tbmode">LXOS32 · EASY</span>
+            <span class="spacer" id="clock">--:--</span>
+          </div>
+
+          <!-- boot -->
+          <div class="view" id="boot">
+            <div id="bootlines"></div>
+            <div><span class="cursor" id="cursor"></span></div>
+          </div>
+
+          <!-- easy -->
+          <div class="view" id="viewEasy" style="display:none">
+            <div class="tiles" id="tiles"></div>
+          </div>
+
+          <!-- normal -->
+          <div class="view" id="viewNormal" style="display:none">
+            <div class="normal">
+              <div class="win">
+                <div class="bar">state.json <span>/run/lxos/state.json</span></div>
+                <pre id="stateJson"></pre>
+              </div>
+              <div class="dock">
+                <div class="d" title="News">📰</div>
+                <div class="d" title="Internet">🌐</div>
+                <div class="d" title="Email">✉️</div>
+                <div class="d" title="Music">🎵</div>
+                <div class="d" title="Files">📁</div>
+                <div class="d" title="Terminal" onclick="setMode('expert')">▮</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- expert -->
+          <div class="view" id="viewExpert" style="display:none">
+            <div class="term" id="term"></div>
+          </div>
+
+          <!-- tile result overlay -->
+          <div class="card" id="card">
+            <h3 id="cardTitle"></h3>
+            <p id="cardBody"></p>
+            <p id="cardNote" style="color:#b9b6ab;font-size:12.5px"></p>
+            <button class="close" onclick="closeCard()">Back to the desktop</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button class="mode on" id="mEasy" onclick="setMode('easy')">EASY</button>
+        <button class="mode" id="mNormal" onclick="setMode('normal')">NORMAL</button>
+        <button class="mode red" id="mExpert" onclick="setMode('expert')">EXPERT</button>
+        <div class="spacer"></div>
+        <button class="ghost" id="langBtn" onclick="toggleLang()">Español</button>
+        <button class="ghost" onclick="reboot()">Reboot</button>
+      </div>
+    </div>
+
+    <!-- ============ e-ink panel ============ -->
+    <aside>
+      <div class="eink">
+        <div class="face">
+          <div class="top"><span>LXOS32 1.X</span><span id="panelMode">EASY</span></div>
+          <div class="digits">
+            <div class="digit" onclick="bump('p')"><div class="lab">P</div><div class="val" id="dP">0</div></div>
+            <div class="digit" onclick="bump('t')"><div class="lab">T</div><div class="val" id="dT">0</div></div>
+            <div class="digit" onclick="bump('n')"><div class="lab">N</div><div class="val" id="dN">0</div></div>
+            <div class="digit" onclick="bump('d')"><div class="lab">D</div><div class="val" id="dD">0</div></div>
+          </div>
+          <div class="keys"><b>◀</b><b>OK</b><b>▶</b><b>↺</b></div>
+        </div>
+      </div>
+      <div class="health" id="health"></div>
+      <div class="hint">
+        2.13″ e-paper, 250×122, SPI + touch. Tap a digit to cycle its value — that is
+        how a real fault would look. <b>0</b> ok · <b>1</b> warning · <b>2</b> failure · <b>3</b> absent.
+      </div>
+    </aside>
+  </div>
+
+  <div class="note">
+    <div>
+      <h4>What this is</h4>
+      <p>An interactive reconstruction of <b>LXOS32 1.X Release 1</b>: the EASY desktop,
+        the NORMAL session, the EXPERT terminal, and the P‑T‑N‑D health panel, all in one page.</p>
+      <p>It is a <b>simulation</b>: HTML and JavaScript, roughly 20 KB, no emulator and no kernel.
+        The numbers, the file names and the panel behaviour follow the real build.</p>
+    </div>
+    <div>
+      <h4>What it is not</h4>
+      <p>This is <b>not</b> the operating system running in your browser. The real image is
+        <span style="font-family:var(--mono);font-size:12px">LXOS32-PiZeroW-armhf-1.X-r1.img.xz</span>,
+        1.24 GB, ARMv6 — it needs a Raspberry Pi Zero W, or QEMU on a machine you control.</p>
+      <p>Boot emulators like v86 run x86; Infinite Mac runs 68k and PowerPC. Neither can boot an
+        ARMv6 Pi image, which is why this page simulates the interface instead of lying about it.</p>
+      <p>What <em>is</em> possible is x86 in the browser. There is a
+        <a href="emulator/">second page running a real x86 console build of LXOS32 under v86</a> —
+        a real kernel, a real shell, real keystrokes. Different machine, honestly labelled.</p>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ---------------- data ---------------- */
+const TILES = {
+  en: [
+    {ico:"📰", lbl:"News",      sub:"Headlines",   title:"News",
+     body:"NetSurf opens the front page of El Nuevo Día, scaled to the panel. One column, no scripts, no video.",
+     note:"On the device: netsurf-gtk in kiosk mode, 1024×768 scaled to the 2.13″ status display."},
+    {ico:"▶",  lbl:"YouTube",   sub:"Videos",     title:"YouTube",
+     body:"NetSurf cannot decode video on ARMv6 — there is no NEON. So lxos-yt asks mpv for a low-resolution stream instead.",
+     note:"On the device: lxos-yt <url> → yt-dlp → mpv, software decoding, 240p."},
+    {ico:"✉️", lbl:"Email",     sub:"Messages",   title:"Email",
+     body:"A single inbox window, one folder, large rows. No threads, no labels, no settings tree.",
+     note:"On the device: a lightweight mail client with a fixed folder list."},
+    {ico:"🌐", lbl:"Internet",  sub:"Web",        title:"Internet",
+     body:"NetSurf, with three tabs maximum. Pages that need JavaScript show a plain-text fallback.",
+     note:"On the device: netsurf-gtk, JavaScript disabled by default for speed."},
+    {ico:"🎵", lbl:"Music",     sub:"Player",     title:"Music",
+     body:"Big play button, big skip button, no library view. Files are read from the SD card.",
+     note:"On the device: mpv with a four-button control surface."},
+    {ico:"🖼", lbl:"Photos",    sub:"Viewer",     title:"Photos",
+     body:"One photo at a time, full width, arrow on each side. Nothing else on the screen.",
+     note:"On the device: a directory scan of the mounted card."},
+    {ico:"📁", lbl:"Files",     sub:"SD card",    title:"Files",
+     body:"The card as it is: the FAT boot partition, where SESSION, MODES.txt and HEALTH.txt live.",
+     note:"On the device: the boot partition is a first-class control surface — edit a text file, reboot."},
+    {ico:"⚙️", lbl:"Settings",  sub:"Modes",      title:"Settings",
+     body:"Three modes, chosen with three buttons. EASY, NORMAL, EXPERT. There is nothing else to configure here.",
+     note:"On the device: writing a single word to /boot/firmware/MODES.txt and rebooting."}
+  ],
+  es: [
+    {ico:"📰", lbl:"Noticias",  sub:"Titulares",  title:"Noticias",
+     body:"NetSurf abre la portada de El Nuevo Día, ajustada al panel. Una columna, sin scripts, sin vídeo.",
+     note:"En el dispositivo: netsurf-gtk en modo kiosco, 1024×768 escalado al panel de 2.13″."},
+    {ico:"▶",  lbl:"YouTube",   sub:"Vídeos",     title:"YouTube",
+     body:"NetSurf no puede decodificar vídeo en ARMv6: no hay NEON. Por eso lxos-yt pide a mpv un flujo de baja resolución.",
+     note:"En el dispositivo: lxos-yt <url> → yt-dlp → mpv, decodificación por software, 240p."},
+    {ico:"✉️", lbl:"Correo",    sub:"Mensajes",   title:"Correo",
+     body:"Una sola ventana de bandeja, una carpeta, filas grandes. Sin hilos, sin etiquetas, sin árbol de ajustes.",
+     note:"En el dispositivo: un cliente ligero con una lista de carpetas fija."},
+    {ico:"🌐", lbl:"Internet",  sub:"Web",        title:"Internet",
+     body:"NetSurf, con tres pestañas como máximo. Las páginas que necesitan JavaScript muestran texto plano.",
+     note:"En el dispositivo: netsurf-gtk, JavaScript desactivado por rendimiento."},
+    {ico:"🎵", lbl:"Música",    sub:"Reproductor",title:"Música",
+     body:"Botón de reproducir grande, botón de saltar grande, sin vista de biblioteca. Los archivos salen de la tarjeta SD.",
+     note:"En el dispositivo: mpv con una superficie de cuatro botones."},
+    {ico:"🖼", lbl:"Fotos",     sub:"Visor",      title:"Fotos",
+     body:"Una foto a la vez, ancho completo, una flecha a cada lado. Nada más en pantalla.",
+     note:"En el dispositivo: un escaneo del directorio de la tarjeta montada."},
+    {ico:"📁", lbl:"Archivos",  sub:"Tarjeta SD", title:"Archivos",
+     body:"La tarjeta tal como es: la partición FAT de arranque, donde viven SESSION, MODES.txt y HEALTH.txt.",
+     note:"En el dispositivo: la partición de arranque es la superficie de control — edita un archivo, reinicia."},
+    {ico:"⚙️", lbl:"Ajustes",   sub:"Modos",      title:"Ajustes",
+     body:"Tres modos, elegidos con tres botones. EASY, NORMAL, EXPERT. No hay nada más que configurar aquí.",
+     note:"En el dispositivo: escribir una palabra en /boot/firmware/MODES.txt y reiniciar."}
+  ]
+};
+
+const BOOT_EN = [
+  ["LXOS32 1.X Release 1 — Linux 6.x (armv6l) · Raspberry Pi Zero W", ""],
+  ["[  0.000000] Booting Linux on physical CPU 0x0", "c"],
+  ["[  0.412883] mmc0: SD card detected, 32 GB", "c"],
+  ["[  1.204557] lxos-firstboot: machine-id empty — generating", "c"],
+  ["[  2.881002] lxos-eink: panel detected (waveshare 2.13\" v4, GT1151 @ 0x14)", "ok"],
+  ["[  3.019554] lxos-eink: drawing P-T-N-D frame", "c"],
+  ["[  4.117390] lxos-session: MODES.txt = NORMAL -> reading /etc/lxos/mode", "c"],
+  ["[  4.118001] lxos-session: mode=easy (override from boot partition)", "ok"],
+  ["[  5.002211] lxos-session: starting desktop on tty1", "c"],
+  ["[  5.884017] lxos-health: panel=0 touch=0 network=0 desktop=0", "ok"],
+  ["", ""],
+  ["Ready. 45 s to usable on real hardware; this page is instant.", "ok"]
+];
+
+const BOOT_ES = BOOT_EN.map(l => l);
+
+const TERM_EN = [
+  "lxos@lxos32:~$ lxos-session --explain",
+  "  mode source    : /boot/firmware/MODES.txt",
+  "  mode           : easy",
+  "  tty1 runs      : lxos-easy",
+  "  e-ink          : daemon active, frame 1",
+  "",
+  "lxos@lxos32:~$ cat /boot/firmware/HEALTH.txt",
+  "  LXOS32 1.X Release 1",
+  "  panel=0 touch=0 network=0 desktop=0",
+  "  state=EASY",
+  "",
+  "lxos@lxos32:~$ lxos-mode expert",
+  "  writing /etc/lxos/mode ............ ok",
+  "  writing /boot/firmware/MODES.txt .. ok",
+  "  restarting display manager ........ ok",
+  "",
+  "lxos@lxos32:~$ uname -a",
+  "Linux lxos32 6.x armv6l GNU/Linux  # no NEON, no JVM, no browser engine",
+  "",
+  "lxos@lxos32:~$ "
+];
+
+const TERM_ES = [
+  "lxos@lxos32:~$ lxos-session --explain",
+  "  origen del modo: /boot/firmware/MODES.txt",
+  "  modo           : easy",
+  "  tty1 ejecuta   : lxos-easy",
+  "  tinta          : demonio activo, cuadro 1",
+  "",
+  "lxos@lxos32:~$ cat /boot/firmware/HEALTH.txt",
+  "  LXOS32 1.X Release 1",
+  "  panel=0 touch=0 network=0 desktop=0",
+  "  estado=EASY",
+  "",
+  "lxos@lxos32:~$ lxos-mode expert",
+  "  escribiendo /etc/lxos/mode ............ ok",
+  "  escribiendo /boot/firmware/MODES.txt .. ok",
+  "  reiniciando el gestor de pantalla ..... ok",
+  "",
+  "lxos@lxos32:~$ uname -a",
+  "Linux lxos32 6.x armv6l GNU/Linux  # sin NEON, sin JVM, sin motor de navegador",
+  "",
+  "lxos@lxos32:~$ "
+];
+
+/* ---------------- state ---------------- */
+let lang = (navigator.language || "en").toLowerCase().startsWith("es") ? "es" : "en";
+let mode = "easy";
+const digits = {p:0, t:0, n:0, d:0};
+let typing = null;
+
+/* ---------------- helpers ---------------- */
+const $ = id => document.getElementById(id);
+
+function panelWord(){
+  return mode === "easy" ? "EASY" : mode === "normal" ? "NORMAL" : "EXPERT";
+}
+
+function renderTiles(){
+  const host = $("tiles");
+  host.innerHTML = "";
+  TILES[lang].forEach((t, i) => {
+    const b = document.createElement("button");
+    b.className = "tile" + (i === 1 ? " red" : "");
+    b.innerHTML = `<div class="ico">${t.ico}</div>
+                   <div class="lbl">${t.lbl}</div>
+                   <div class="sub">${t.sub}</div>`;
+    b.onclick = () => openCard(t);
+    host.appendChild(b);
+  });
+}
+
+function openCard(t){
+  $("cardTitle").textContent = t.title;
+  $("cardBody").textContent = t.body;
+  $("cardNote").textContent = t.note;
+  $("card").classList.add("on");
+}
+function closeCard(){ $("card").classList.remove("on"); }
+
+function setMode(m){
+  mode = m;
+  $("mEasy").classList.toggle("on", m === "easy");
+  $("mNormal").classList.toggle("on", m === "normal");
+  $("mExpert").classList.toggle("on", m === "expert");
+  $("viewEasy").style.display   = m === "easy"   ? "block" : "none";
+  $("viewNormal").style.display = m === "normal" ? "block" : "none";
+  $("viewExpert").style.display = m === "expert" ? "block" : "none";
+  $("tbmode").textContent = "LXOS32 · " + panelWord();
+  $("panelMode").textContent = panelWord();
+  if (m === "expert") typeTerm();
+  if (m === "normal") renderState();
+  refreshHealth();
+}
+
+function bump(which){
+  digits[which] = (digits[which] + 1) % 4;
+  const el = {p:$("dP"), t:$("dT"), n:$("dN"), d:$("dD")}[which];
+  el.textContent = digits[which];
+  el.classList.toggle("bad", digits[which] > 0);
+  refreshHealth();
+}
+
+function renderState(){
+  const st = {
+    version: "1.X Release 1",
+    base: "1.0 LeXis (frozen)",
+    mode: panelWord().toLowerCase(),
+    panel: digits.p, touch: digits.t, network: digits.n, desktop: digits.d,
+    health: `${digits.p}${digits.t}${digits.n}${digits.d}`,
+    uptime_s: 42
+  };
+  $("stateJson").textContent = JSON.stringify(st, null, 2);
+}
+
+function refreshHealth(){
+  const code = `${digits.p}${digits.t}${digits.n}${digits.d}`;
+  const meaning = code === "0000"
+    ? (lang === "es" ? "todo correcto" : "all correct")
+    : (lang === "es" ? "revisar el dígito distinto de cero" : "check the non-zero digit");
+  $("health").textContent =
+`LXOS32 1.X Release 1
+panel=${digits.p} touch=${digits.t} network=${digits.n} desktop=${digits.d}
+state=${panelWord()}   code=${code}  (${meaning})
+written to /boot/firmware/HEALTH.txt`;
+  if (mode === "normal") renderState();
+}
+
+function typeTerm(){
+  const lines = lang === "es" ? TERM_ES : TERM_EN;
+  const host = $("term");
+  host.innerHTML = "";
+  let i = 0;
+  clearInterval(typing);
+  typing = setInterval(() => {
+    if (i >= lines.length){ clearInterval(typing); typing = null; return; }
+    const line = lines[i++];
+    const div = document.createElement("div");
+    if (line.startsWith("lxos@")){
+      div.innerHTML = '<span class="p">lxos@lxos32</span>:<span class="c">~$</span> ' +
+                      line.replace("lxos@lxos32:~$ ", "");
+    } else if (line.includes("#")){
+      div.innerHTML = line.replace(/(#.*)$/, '<span class="c">$1</span>');
+    } else {
+      div.textContent = line || " ";
+    }
+    host.appendChild(div);
+    host.scrollTop = host.scrollHeight;
+  }, 105);
+}
+
+function boot(){
+  const lines = lang === "es" ? BOOT_ES : BOOT_EN;
+  const host = $("bootlines");
+  host.innerHTML = "";
+  $("boot").style.display = "block";
+  $("viewEasy").style.display = "none";
+  $("viewNormal").style.display = "none";
+  $("viewExpert").style.display = "none";
+  let i = 0;
+  const step = () => {
+    if (i >= lines.length){
+      setTimeout(() => { $("boot").style.display = "none"; setMode(mode); }, 420);
+      return;
+    }
+    const [text, cls] = lines[i++];
+    const div = document.createElement("div");
+    div.className = cls;
+    div.textContent = text || " ";
+    host.appendChild(div);
+    setTimeout(step, i < 3 ? 260 : 150);
+  };
+  step();
+}
+
+function reboot(){
+  closeCard();
+  digits.p = digits.t = digits.n = digits.d = 0;
+  ["dP","dT","dN","dD"].forEach(id => { $(id).textContent = "0"; $(id).classList.remove("bad"); });
+  mode = "easy";
+  boot();
+}
+
+function toggleLang(){
+  lang = lang === "en" ? "es" : "en";
+  $("langBtn").textContent = lang === "en" ? "Español" : "English";
+  renderTiles();
+  refreshHealth();
+  if (mode === "expert") typeTerm();
+}
+
+function tickClock(){
+  const d = new Date();
+  $("clock").textContent = String(d.getHours()).padStart(2,"0") + ":" + String(d.getMinutes()).padStart(2,"0");
+}
+
+/* ---------------- init ---------------- */
+$("langBtn").textContent = lang === "en" ? "Español" : "English";
+renderTiles();
+refreshHealth();
+tickClock();
+setInterval(tickClock, 20000);
+boot();
+</script>
+</body>
+</html>

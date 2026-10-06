@@ -17,6 +17,8 @@ usable computer, with a **2.13″ e-paper panel as the primary display**.
 Current release: **1.X Release 1** · base image: **1.0 LeXis** (frozen)
 
 **Site:** [dantelcore.github.io/lxos32-pi-edition](https://dantelcore.github.io/lxos32-pi-edition/)
+**Run it:** [x86 build, real emulation](https://dantelcore.github.io/lxos32-pi-edition/demo/emulator/) ·
+[interface simulation](https://dantelcore.github.io/lxos32-pi-edition/demo/)
 
 </div>
 
