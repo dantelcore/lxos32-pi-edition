@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+title: "LXOS32 Pi Edition — Lightweight X11 Operating System for the Raspberry Pi Zero W"
+message: "If you use or reference this project, cite it as below."
+type: software
+version: "1.X Release 1"
+date-released: 2026-01-01
+license: MIT
+authors:
+  - name: "dantelcore"
+repository-code: "https://github.com/dantelcore/lxos32-pi-edition"
+url: "https://github.com/dantelcore/lxos32-pi-edition/releases/tag/v1.X-r1"
+abstract: >-
+  LXOS is a layer on top of Debian / Raspberry Pi OS that turns a Raspberry Pi
+  Zero W into a mouse-only computer, with a 2.13-inch e-paper panel as its
+  primary display. It reports system health as a four-digit P-T-N-D code
+  (Panel, Touch, Network, Desktop), runs in three modes (EASY, NORMAL, EXPERT),
+  and is configured entirely through text files on the FAT boot partition.
+  Measured boot time on the Pi: 45 s versus 90 s for a conventional install.
+keywords:
+  - raspberry pi zero w
+  - armv6
+  - debian
+  - x11
+  - e-paper
+  - lightweight linux
+  - accessibility

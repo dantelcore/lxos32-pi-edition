@@ -1,0 +1,14 @@
+#3.5.1
+[Desktop Entry]
+Container=_MainDock_
+Name=News
+Icon=/usr/share/icons/lxos/lxos-news-128.png
+Exec=/usr/local/bin/lxos-news
+prevent inhibate=false
+StartupWMClass=Netsurf-gtk
+Terminal=false
+ShowOnViewport=0
+Order=4
+Icon Type=0
+Type=Application
+Origin=

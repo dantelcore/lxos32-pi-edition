@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# lxos-vnc-connect - one click from the laptop to the Pi's desktop.
+#
+# Installs itself as a desktop icon ("LXOS Pi") and, when run, does the whole
+# dance: checks the link, opens the SSH tunnel, starts VNC on the Pi, waits for
+# it to answer, and opens the viewer. Cleans up after itself when you close it.
+#
+#   lxos-vnc-connect              connect
+#   lxos-vnc-connect --install    create the desktop icon and launcher
+#   lxos-vnc-connect --check      diagnose only, change nothing
+#
+# Nothing is hard-coded that might change: the address, the port and the
+# password are overridable by editing the four lines below.
+
+PI_USER="lxos"
+PI_HOST="10.0.0.2"
+LOCAL_PORT="5901"        # 5900 is often taken on a laptop
+REMOTE_PORT="5900"
+
+set -u
+
+# ---- looks -----------------------------------------------------------------
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+  B=$'\033[1m'; R=$'\033[0m'; G=$'\033[32m'; Y=$'\033[33m'; E=$'\033[31m'
+else
+  B=; R=; G=; Y=; E=
+fi
+ok()   { printf '%s  ok  %s %s\n' "$G" "$R" "$*"; }
+warn() { printf '%s  !!  %s %s\n' "$Y" "$R" "$*"; }
+die()  { printf '%s fail %s %s\n' "$E" "$R" "$*" >&2; exit 1; }
+step() { printf '\n%s->%s %s\n' "$B" "$R" "$*"; }
+
+# ---- find a viewer ---------------------------------------------------------
+viewer() {
+  for v in vncviewer xtigervncviewer remmina krdc; do
+    command -v "$v" >/dev/null 2>&1 && { echo "$v"; return 0; }
+  done
+  return 1
+}
+
+# ---- can we reach the Pi at all? -------------------------------------------
+reachable() {
+  ping -c1 -W1 "$PI_HOST" >/dev/null 2>&1 && return 0
+  # some networks swallow ICMP; try the port instead
+  timeout 3 bash -c "exec 3<>/dev/tcp/$PI_HOST/22" 2>/dev/null && return 0
+  return 1
+}
+
+check() {
+  step "checking"
+  if reachable; then ok "Pi answers at $PI_HOST"; else
+    warn "no answer from $PI_HOST"
+    warn "is the USB cable in the port marked USB (not PWR IN), and is the Pi on?"
+    ip -br addr | grep -iE "usb|enp|enx" || warn "no USB network interface on this laptop"
+  fi
+  command -v ssh >/dev/null 2>&1 && ok "ssh present" || warn "ssh missing: sudo pacman -S openssh"
+  v=$(viewer) && ok "viewer: $v" || warn "no VNC viewer: sudo pacman -S tigervnc"
+  if ss -tln 2>/dev/null | grep -q ":$LOCAL_PORT "; then
+    warn "local port $LOCAL_PORT is already in use - edit LOCAL_PORT in this script"
+  else
+    ok "local port $LOCAL_PORT free"
+  fi
+}
+
+connect() {
+  reachable || die "cannot reach $PI_HOST. Run: $0 --check"
+
+  v=$(viewer) || die "no VNC viewer installed. sudo pacman -S tigervnc"
+  if ss -tln 2>/dev/null | grep -q ":$LOCAL_PORT "; then
+    die "local port $LOCAL_PORT busy. Change LOCAL_PORT at the top of this script."
+  fi
+
+  step "forgetting any old host key"
+  ssh-keygen -R "$PI_HOST" >/dev/null 2>&1 || true
+
+  step "opening the tunnel in the background"
+  # -N: no shell, just forward. -f: go to background. Dies with the script.
+  ssh -N -f \
+      -o StrictHostKeyChecking=no \
+      -o UserKnownHostsFile=/dev/null \
+      -o ExitOnForwardFailure=yes \
+      -o ConnectTimeout=8 \
+      -L "$LOCAL_PORT:localhost:$REMOTE_PORT" \
+      "$PI_USER@$PI_HOST" || die "the tunnel would not open"
+
+  TUNNEL_PID=$(pgrep -f "ssh -N -f .*-L $LOCAL_PORT:localhost:$REMOTE_PORT" | head -1)
+  cleanup() {
+    [ -n "${TUNNEL_PID:-}" ] && kill "$TUNNEL_PID" 2>/dev/null
+  }
+  trap cleanup EXIT INT TERM
+  ok "tunnel up: localhost:$LOCAL_PORT -> pi:$REMOTE_PORT"
+
+  step "starting the desktop on the Pi"
+  ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+      -o ConnectTimeout=8 "$PI_USER@$PI_HOST" \
+      "sudo lxos-vnc start" 2>/dev/null || warn "could not run lxos-vnc - the tunnel may still work"
+
+  step "waiting for the Pi to answer"
+  for i in $(seq 1 20); do
+    if timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$LOCAL_PORT" 2>/dev/null; then
+      ok "desktop is listening (took ${i}s)"
+      break
+    fi
+    sleep 1
+    [ "$i" = 20 ] && warn "no answer after 20s - opening the viewer anyway"
+  done
+
+  step "opening the viewer"
+  case "$v" in
+    vncviewer|xtigervncviewer) "$v" "localhost:$LOCAL_PORT" ;;
+    remmina) remmina -c "vnc://localhost:$LOCAL_PORT" ;;
+    krdc)    krdc "vnc://localhost:$LOCAL_PORT" ;;
+  esac
+
+  step "viewer closed - shutting the tunnel down"
+}
+
+install_icon() {
+  self=$(readlink -f "$0")
+  bindir="$HOME/.local/bin"
+  mkdir -p "$bindir" "$HOME/.local/share/applications"
+  install -m 0755 "$self" "$bindir/lxos-vnc-connect"
+  icon="$HOME/.local/share/lxos-vnc.png"
+  [ -f "$icon" ] || warn "icon not found - the launcher will use a generic one"
+
+  cat > "$HOME/.local/share/applications/lxos-vnc.desktop" <<DESK
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=LXOS Pi
+Name[es]=LXOS Pi
+Comment=Connect to the LXOS desktop on the Raspberry Pi
+Comment[es]=Conectar al escritorio LXOS en la Raspberry Pi
+Exec=$bindir/lxos-vnc-connect
+Icon=$icon
+Terminal=true
+Categories=Network;RemoteAccess;
+StartupNotify=true
+DESK
+
+  chmod +x "$HOME/.local/share/applications/lxos-vnc.desktop"
+  command -v update-desktop-database >/dev/null 2>&1 && \
+    update-desktop-database "$HOME/.local/share/applications" 2>/dev/null
+
+  # KDE likes a copy on the actual desktop for a truly one-click icon
+  if [ -d "$HOME/Desktop" ]; then
+    cp "$HOME/.local/share/applications/lxos-vnc.desktop" "$HOME/Desktop/lxos-vnc.desktop"
+    chmod +x "$HOME/Desktop/lxos-vnc.desktop"
+    ok "icon placed on ~/Desktop"
+  fi
+
+  printf '\n%sInstalled.%s  Look for %sLXOS Pi%s in the application menu.\n' "$G" "$R" "$B" "$R"
+  printf '  Connect now:   %s\n' "$bindir/lxos-vnc-connect"
+  printf '  Diagnose:      %s --check\n' "$bindir/lxos-vnc-connect"
+  printf '  Remove:        rm ~/.local/share/applications/lxos-vnc.desktop %s/lxos-vnc-connect\n\n' "$bindir"
+}
+
+case "${1:-}" in
+  --install) install_icon ;;
+  --check)   check ;;
+  "")        connect ;;
+  -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *)         die "unknown option: $1  (try --help)" ;;
+esac

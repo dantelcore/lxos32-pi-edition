@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""lxos-switch-anim - full-screen "Switching to NORMAL" card. patch-50.
+
+Shown by lxos-session-x while one mode is closed and the next one starts, all
+inside the SAME X server - so VNC stays connected and the person sees a calm
+screen instead of a black one.
+
+    lxos-switch-anim MODE [READY_FILE]
+
+MODE is easy, normal or expert. READY_FILE (optional) is created as soon as
+the card is on screen, so the caller knows it may close the old mode.
+The caller kills this process when the new mode is up; it also exits by
+itself after 40 s so it can never cover the screen for good.
+"""
+import math
+import os
+import sys
+import time
+
+NAMES = {"easy": "EASY", "normal": "NORMAL", "expert": "EXPERT"}
+BG = "#16324f"        # the EASY/EXPERT blue
+FG = "#f4f7fb"
+SOFT = "#8fb4d9"
+DIM = "#2c5379"
+DOTS = 12
+FRAME_MS = 90         # ~11 fps: smooth enough, ~2 % CPU on a Pi Zero
+MAX_S = 40
+
+
+def main():
+    mode = (sys.argv[1] if len(sys.argv) > 1 else "").lower()
+    ready = sys.argv[2] if len(sys.argv) > 2 else None
+    import tkinter as tk
+
+    root = tk.Tk()
+    root.title("lxos-switch")
+    w, h = root.winfo_screenwidth(), root.winfo_screenheight()
+    root.overrideredirect(True)
+    root.geometry("%dx%d+0+0" % (w, h))
+    root.configure(bg=BG, cursor="watch")
+    c = tk.Canvas(root, width=w, height=h, bg=BG, highlightthickness=0)
+    c.pack()
+    cx, cy = w // 2, h // 2 - 40
+    title = "Switching to %s" % NAMES.get(mode, mode.upper() or "...")
+    c.create_text(cx, cy + 150, text=title, fill=FG, font=("DejaVu Sans", 34, "bold"))
+    c.create_text(cx, cy + 205, text="One moment, please", fill=SOFT, font=("DejaVu Sans", 18))
+
+    r, dr = 62, 11
+    dots = []
+    for i in range(DOTS):
+        a = 2 * math.pi * i / DOTS - math.pi / 2
+        x, y = cx + r * math.cos(a), cy + r * math.sin(a)
+        dots.append(c.create_oval(x - dr, y - dr, x + dr, y + dr, fill=DIM, outline=""))
+    # a short tail behind the bright dot: bright -> soft -> dim
+    tail = [FG, SOFT, "#5f88b0", "#45709a"]
+    t0 = time.time()
+    state = {"i": 0, "told": False}
+
+    def frame():
+        if time.time() - t0 > MAX_S:
+            root.destroy()
+            return
+        i = state["i"]
+        for k in range(DOTS):
+            back = (i - k) % DOTS
+            c.itemconfigure(dots[k], fill=tail[back] if back < len(tail) else DIM)
+        state["i"] = (i + 1) % DOTS
+        root.lift()               # stay above windows the new mode maps
+        if ready and not state["told"] and root.winfo_viewable():
+            try:
+                open(ready, "w").close()
+            except OSError:
+                pass
+            state["told"] = True
+        root.after(FRAME_MS, frame)
+
+    root.after(0, frame)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

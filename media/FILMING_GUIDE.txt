@@ -1,0 +1,42 @@
+EXPERIMENT VIDEOS — LXOS32
+==========================
+
+Three clips. The boot clip is the important one: it is the primary result, and a
+continuous recording is better evidence than a stopwatch number.
+
+Clip 1 — The boot comparison (60 s, the one that matters)
+---------------------------------------------------------
+Film the whole boot, powered off to desktop:
+
+  a) The conventional system. Start recording before you apply power. Do not
+     cut. End when the desktop is usable.
+  b) LXOS32, the same way, on the same device.
+
+Put them side by side in your presentation. If you can, show the timestamps
+from the video player next to each — that removes the human reaction time from
+the stopwatch measurement and is much stronger evidence.
+
+Clip 2 — The three modes (40 s)
+-------------------------------
+EASY: four large buttons. NORMAL: desktop with bar and dock. EXPERT: the
+terminal. Say out loud that the mode is remembered after a restart.
+
+Clip 3 — The panel (20 s)
+-------------------------
+A close-up of the 2.13" e-ink panel, then power-cycle one thing (for example
+switch off Wi-Fi) and show the code change. That single clip proves the health
+system is real and not a mock-up.
+
+FILMING NOTES
+-------------
+- Landscape, phone propped, hands free.
+- Do not speed up footage. The boot time is a measurement; altering the video
+  contradicts your own data.
+- Record the voiceover AFTER the runs, from the actual numbers.
+- Name files: 2026-12-10_LXOS32_boot-comparison.mp4
+
+WHAT NOT TO DO
+--------------
+- Do not film the x86 LXOS64 machine and present it as the Pi result.
+- Do not film only LXOS32 booting. A comparison needs both sides, or the video
+  proves nothing about speed.

@@ -1,0 +1,12 @@
+* text=auto eol=lf
+*.pdf binary
+*.docx binary
+*.xlsx binary
+*.png binary
+
+# Language stats: count the source explicitly, even under build/patches paths
+# that GitHub's Linguist heuristics would otherwise treat as vendored.
+*.py    linguist-vendored=false linguist-detectable=true linguist-language=Python
+*.sh    linguist-vendored=false linguist-detectable=true linguist-language=Shell
+*.conf  linguist-vendored=false linguist-detectable=true
+*.desktop linguist-detectable=false

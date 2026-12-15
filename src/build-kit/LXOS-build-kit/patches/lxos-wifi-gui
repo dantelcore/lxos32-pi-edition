@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""lxos-wifi-gui - join a Wi-Fi network with the mouse only. patch-53.
+
+One window, big buttons, no menus:
+  - Wi-Fi off?  one button: "Turn Wi-Fi on"
+  - the networks in range, strongest first, as big rows; tap one
+  - a password page with its own on-screen keyboard (no keyboard needed,
+    a real one works too), "Show" to see what was typed
+  - plain answers: "Connected to MyNetwork", "Wrong password for MyNetwork"
+  - a saved network joins with one tap; "Forget" removes it
+
+The work that needs root is done by lxos-wifi-helper through sudo -n
+(/etc/sudoers.d/lxos-wifi). The password is handed over on its standard
+input, never on a command line.
+"""
+import json
+import os
+import subprocess
+import sys
+import threading
+
+HELPER = os.environ.get("LXOS_WIFI_HELPER", "/usr/local/sbin/lxos-wifi-helper")
+SUDO = [] if os.environ.get("LXOS_WIFI_NOSUDO") else ["sudo", "-n"]
+
+BG = "#16324f"
+ROW = "#f4f7fb"
+ROW_ON = "#dce8f5"
+INK = "#10202f"
+SOFT = "#8fb4d9"
+BTN = "#274b6d"
+GOOD = "#2e7d4f"
+BAD = "#a33a3a"
+FONT = "DejaVu Sans"
+PER_PAGE = 5
+
+
+def helper(args, stdin_text=None, timeout=90):
+    try:
+        r = subprocess.run(SUDO + [HELPER] + args, input=stdin_text, capture_output=True,
+                           text=True, timeout=timeout)
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "Wi-Fi did not answer in time. Try again."}
+    except Exception as exc:                      # noqa: BLE001
+        return {"ok": False, "error": "Wi-Fi setup is not working here (%s)." % exc}
+
+
+def bars(signal):
+    n = 1 + (signal >= 30) + (signal >= 55) + (signal >= 75)
+    return "▂▄▆█"[:n] + "▁" * (4 - n)
+
+
+class App:
+    def __init__(self):
+        import tkinter as tk
+        self.tk = tk
+        self.root = tk.Tk()
+        self.root.title("Wi-Fi")
+        w, h = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        self.root.geometry("%dx%d+0+0" % (min(w, 1024), min(h, 768)))
+        try:
+            self.root.attributes("-zoomed", True)   # fit between the panel and the dock
+        except Exception:                           # noqa: BLE001
+            pass
+        self.root.configure(bg=BG)
+        self.frame = None
+        self.nets = []
+        self.page = 0
+        self.status = {}
+        self.busy("Looking for Wi-Fi...")
+        self.run(lambda: helper(["status"]), self.after_status)
+
+    # -- plumbing ------------------------------------------------------------
+    def run(self, work, then):
+        """work() in a thread, then(result) back on the Tk thread."""
+        box = {}
+
+        def go():
+            box["r"] = work()
+        t = threading.Thread(target=go, daemon=True)
+        t.start()
+
+        def poll():
+            if t.is_alive():
+                self.root.after(150, poll)
+            else:
+                then(box.get("r") or {"ok": False, "error": "no answer"})
+        self.root.after(150, poll)
+
+    def fresh(self):
+        if self.frame is not None:
+            self.frame.destroy()
+        self.frame = self.tk.Frame(self.root, bg=BG)
+        self.frame.pack(fill="both", expand=True, padx=36, pady=24)
+        return self.frame
+
+    def label(self, parent, text, size=20, fg="white", bold=False, **kw):
+        return self.tk.Label(parent, text=text, bg=BG, fg=fg, wraplength=900, justify="left",
+                             font=(FONT, size, "bold" if bold else "normal"), **kw)
+
+    def button(self, parent, text, cmd, size=20, bg=BTN, fg="white", **kw):
+        return self.tk.Button(parent, text=text, command=cmd, bg=bg, fg=fg, activebackground=SOFT,
+                              relief="flat", bd=0, padx=24, pady=12, cursor="hand2",
+                              font=(FONT, size, "bold"), **kw)
+
+    def bottom(self, f, *buttons):
+        bar = self.tk.Frame(f, bg=BG)
+        bar.pack(side="bottom", fill="x", pady=(16, 0))
+        for i, (text, cmd) in enumerate(buttons):
+            self.button(bar, text, cmd).pack(side="right" if i == 0 else "left",
+                                             padx=(16, 0) if i == 0 else (0, 16))
+        return bar
+
+    # -- pages -----------------------------------------------------------------
+    def busy(self, text):
+        f = self.fresh()
+        self.label(f, "Wi-Fi", 30, bold=True).pack(anchor="w")
+        self.label(f, text, 24, fg=SOFT).pack(anchor="w", pady=(60, 0))
+
+    def after_status(self, st):
+        self.status = st
+        if not st.get("ok"):
+            return self.message(st.get("error", "Wi-Fi setup is not working here."), ok=False)
+        if not st.get("radio"):
+            return self.off_page()
+        self.busy("Looking for networks...")
+        self.run(lambda: helper(["scan"]), self.after_scan)
+
+    def off_page(self):
+        f = self.fresh()
+        self.label(f, "Wi-Fi", 30, bold=True).pack(anchor="w")
+        self.label(f, "Wi-Fi is turned off.", 24, fg=SOFT).pack(anchor="w", pady=(40, 30))
+        self.button(f, "Turn Wi-Fi on", self.turn_on, size=26, bg=GOOD).pack(anchor="w")
+        self.bottom(f, ("Close", self.root.destroy))
+
+    def turn_on(self):
+        self.busy("Turning Wi-Fi on...")
+        self.run(lambda: helper(["on"]), lambda r: (
+            self.after_status({"ok": True, "radio": True}) if r.get("radio")
+            else self.message(r.get("error", "The Wi-Fi radio did not turn on."), ok=False)))
+
+    def after_scan(self, r):
+        if not r.get("ok"):
+            if r.get("radio") is False:
+                return self.off_page()
+            return self.message(r.get("error", "Could not look for networks."), ok=False)
+        self.nets = r.get("networks", [])
+        self.page = 0
+        self.list_page()
+
+    def list_page(self):
+        f = self.fresh()
+        head = self.tk.Frame(f, bg=BG)
+        head.pack(fill="x")
+        self.label(head, "Wi-Fi", 30, bold=True).pack(side="left")
+        cur = [n["ssid"] for n in self.nets if n.get("inuse")]
+        self.label(head, ("Connected to %s" % cur[0]) if cur else "Not connected", 20,
+                   fg="#9be3b4" if cur else SOFT).pack(side="right")
+        self.label(f, "Tap your network:" if self.nets else "No networks found. Try \"Search again\".",
+                   20, fg=SOFT).pack(anchor="w", pady=(14, 8))
+        rows = self.nets[self.page * PER_PAGE:(self.page + 1) * PER_PAGE]
+        for n in rows:
+            self.net_row(f, n)
+        pages = max(1, (len(self.nets) + PER_PAGE - 1) // PER_PAGE)
+        bar = self.bottom(f, ("Close", self.root.destroy), ("Search again", self.rescan))
+        if pages > 1:
+            self.button(bar, "More ▼", self.next_page).pack(side="left")
+            self.label(bar, "  %d of %d" % (self.page + 1, pages), 18, fg=SOFT).pack(side="left")
+
+    def net_row(self, f, n):
+        tk = self.tk
+        row = tk.Frame(f, bg=ROW_ON if n.get("inuse") else ROW, cursor="hand2")
+        row.pack(fill="x", pady=5)
+        what = "connected" if n.get("inuse") else ("saved" if n.get("saved") else
+                                                   ("needs password" if n.get("secure") else "open"))
+        name = tk.Label(row, text=n["ssid"], bg=row["bg"], fg=INK, anchor="w",
+                        font=(FONT, 22, "bold"), padx=18, pady=10)
+        name.pack(side="left", fill="x", expand=True)
+        sig = tk.Label(row, text="%s  %s" % (what, bars(n.get("signal", 0))), bg=row["bg"],
+                       fg="#3b5b7a", font=(FONT, 18), padx=12)
+        sig.pack(side="left")
+        if n.get("saved"):
+            tk.Button(row, text="Forget", command=lambda s=n["ssid"]: self.forget(s), bg="#e9eef4",
+                      fg=BAD, relief="flat", font=(FONT, 15, "bold"), padx=12, pady=6,
+                      cursor="hand2").pack(side="right", padx=10)
+        for wdg in (row, name, sig):
+            wdg.bind("<Button-1>", lambda _e, net=n: self.pick(net))
+
+    def next_page(self):
+        pages = max(1, (len(self.nets) + PER_PAGE - 1) // PER_PAGE)
+        self.page = (self.page + 1) % pages
+        self.list_page()
+
+    def rescan(self):
+        self.busy("Looking for networks...")
+        self.run(lambda: helper(["scan"]), self.after_scan)
+
+    def pick(self, n):
+        if n.get("inuse"):
+            return self.message("You are already connected to %s." % n["ssid"], ok=True)
+        if n.get("saved") or not n.get("secure"):
+            return self.join(n["ssid"], "")
+        self.password_page(n["ssid"])
+
+    def forget(self, ssid):
+        self.busy("Forgetting %s..." % ssid)
+        self.run(lambda: helper(["forget", ssid]), lambda _r: self.rescan())
+
+    def join(self, ssid, password):
+        self.busy("Connecting to %s...\n\nThis can take half a minute." % ssid)
+        self.run(lambda: helper(["join", ssid], stdin_text=password + "\n"),
+                 lambda r: self.after_join(ssid, r))
+
+    def after_join(self, ssid, r):
+        if r.get("ok"):
+            return self.message("Connected to %s." % ssid, ok=True)
+        if r.get("need_password"):
+            return self.password_page(ssid)
+        self.message(r.get("error", "Could not join %s." % ssid), ok=False,
+                     retry=lambda: self.password_page(ssid))
+
+    def message(self, text, ok=True, retry=None):
+        f = self.fresh()
+        self.label(f, "Wi-Fi", 30, bold=True).pack(anchor="w")
+        self.label(f, text, 26, fg="#9be3b4" if ok else "#ffb4b4", bold=True).pack(anchor="w", pady=(60, 0))
+        if retry:
+            self.bottom(f, ("Done", self.root.destroy), ("Try again", retry), ("Other network", self.rescan))
+        elif ok:
+            self.bottom(f, ("Done", self.root.destroy), ("Other network", self.rescan))
+        else:
+            self.bottom(f, ("Close", self.root.destroy), ("Back", self.rescan))
+
+    # -- the password page and its keyboard ----------------------------------
+    def password_page(self, ssid):
+        tk = self.tk
+        f = self.fresh()
+        self.label(f, "Password for %s" % ssid, 26, bold=True).pack(anchor="w")
+        self.pw = tk.StringVar()
+        self.show = False
+        self.layer = "abc"
+        self.shift = False
+        entry_row = tk.Frame(f, bg=BG)
+        entry_row.pack(fill="x", pady=(12, 10))
+        self.entry = tk.Entry(entry_row, textvariable=self.pw, show="●", font=(FONT, 26),
+                              bg="white", fg=INK, relief="flat", insertwidth=3)
+        self.entry.pack(side="left", fill="x", expand=True, ipady=8)
+        self.entry.focus_set()
+        self.show_btn = self.button(entry_row, "Show", self.toggle_show, size=18)
+        self.show_btn.pack(side="left", padx=(12, 0))
+        self.entry.bind("<Return>", lambda _e: self.connect_typed(ssid))
+        self.kb = tk.Frame(f, bg=BG)
+        self.kb.pack(fill="x")
+        self.draw_keys()
+        self.bottom(f, ("Connect", lambda: self.connect_typed(ssid)), ("Back", self.rescan))
+
+    def toggle_show(self):
+        self.show = not self.show
+        self.entry.configure(show="" if self.show else "●")
+        self.show_btn.configure(text="Hide" if self.show else "Show")
+
+    def draw_keys(self):
+        tk = self.tk
+        for w in self.kb.winfo_children():
+            w.destroy()
+        if self.layer == "abc":
+            rows = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"]
+            if self.shift:
+                rows = [r.upper() if i else r for i, r in enumerate(rows)]
+        else:
+            rows = ["1234567890", "!@#$%^&*()", "-_=+[]{};:", "'\",.<>/?\\|`~"]
+        for r in rows:
+            line = tk.Frame(self.kb, bg=BG)
+            line.pack(pady=3)
+            for ch in r:
+                tk.Button(line, text=ch, width=3, command=lambda c=ch: self.type(c), bg=ROW, fg=INK,
+                          activebackground=ROW_ON, relief="flat", font=(FONT, 20, "bold"),
+                          cursor="hand2").pack(side="left", padx=3)
+        last = tk.Frame(self.kb, bg=BG)
+        last.pack(pady=3)
+        spec = [("Shift" if self.layer == "abc" else "", self.toggle_shift, 6),
+                ("#+=" if self.layer == "abc" else "abc", self.toggle_layer, 5),
+                ("space", lambda: self.type(" "), 14),
+                ("⌫ delete", self.backspace, 8)]
+        for text, cmd, width in spec:
+            if not text:
+                continue
+            on = text == "Shift" and self.shift
+            tk.Button(last, text=text, width=width, command=cmd, bg=SOFT if on else "#c9d6e3", fg=INK,
+                      relief="flat", font=(FONT, 18, "bold"), cursor="hand2").pack(side="left", padx=3)
+
+    def type(self, ch):
+        self.entry.insert("insert", ch)
+        if self.shift:
+            self.shift = False
+            self.draw_keys()
+
+    def backspace(self):
+        i = self.entry.index("insert")
+        if i > 0:
+            self.entry.delete(i - 1)
+
+    def toggle_shift(self):
+        self.shift = not self.shift
+        self.draw_keys()
+
+    def toggle_layer(self):
+        self.layer = "sym" if self.layer == "abc" else "abc"
+        self.shift = False
+        self.draw_keys()
+
+    def connect_typed(self, ssid):
+        pw = self.pw.get()
+        if len(pw) < 8:
+            if getattr(self, "short_msg", None) is None or not self.short_msg.winfo_exists():
+                self.short_msg = self.label(self.frame, "", 18, fg="#ffb4b4")
+                self.short_msg.pack(anchor="w")
+            self.short_msg.configure(text="A Wi-Fi password has at least 8 characters (%d typed)." % len(pw))
+            return
+        self.join(ssid, pw)
+
+
+def main():
+    if "--check" in sys.argv:
+        print(json.dumps(helper(["status"])))
+        return
+    App().root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

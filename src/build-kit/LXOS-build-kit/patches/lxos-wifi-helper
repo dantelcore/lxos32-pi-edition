@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""lxos-wifi-helper - the root half of the Wi-Fi window (lxos-wifi-gui). patch-53.
+
+The window runs as the owner. Joining a network writes a file only root may
+write, so the window calls this through sudo -n (/etc/sudoers.d/lxos-wifi),
+and this does ONLY these things, checking every input:
+
+    lxos-wifi-helper status          {"radio": true, "ssid": "MyNetwork", "ip": "..."}
+    lxos-wifi-helper on [COUNTRY]    unblock the radio, set the Wi-Fi country
+    lxos-wifi-helper scan            the networks in range, strongest first
+    lxos-wifi-helper join SSID       password on standard input (one line),
+                                     never on the command line where any
+                                     process list could show it
+    lxos-wifi-helper forget SSID     forget a saved network
+
+Answers are one JSON object on stdout. Networks are saved by NetworkManager
+(/etc/NetworkManager/system-connections, mode 0600), so they survive reboots
+and are joined again automatically. Nothing is saved unless the owner taps a
+network and the join works: a wrong password leaves nothing behind.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import uuid
+
+NM_DIR = "/etc/NetworkManager/system-connections"
+DEFAULT_COUNTRY = "PR"
+
+
+def out(obj, code=0):
+    print(json.dumps(obj))
+    sys.exit(code)
+
+
+def nm(*args, timeout=30):
+    r = subprocess.run(["nmcli"] + list(args), capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout, r.stderr
+
+
+def split_t(line):
+    """nmcli -t: fields split on ':', a ':' inside a value is '\\:'."""
+    parts, cur, esc = [], "", False
+    for ch in line:
+        if esc:
+            cur += ch
+            esc = False
+        elif ch == "\\":
+            esc = True
+        elif ch == ":":
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    parts.append(cur)
+    return parts
+
+
+def good_ssid(s):
+    b = s.encode("utf-8", "surrogateescape")
+    return 1 <= len(b) <= 32 and not re.search(r"[\x00-\x1f]", s)
+
+
+def radio_on():
+    rc, o, _ = nm("radio", "wifi")
+    return rc == 0 and o.strip() == "enabled"
+
+
+def saved_wifi():
+    """{ssid: [connection uuid, ...]} of saved Wi-Fi networks."""
+    rc, o, _ = nm("-t", "-f", "UUID,TYPE", "connection", "show")
+    res = {}
+    for line in o.splitlines():
+        p = split_t(line)
+        if len(p) >= 2 and p[1] == "802-11-wireless":
+            rc2, o2, _ = nm("-g", "802-11-wireless.ssid", "connection", "show", p[0])
+            ssid = o2.strip()
+            if ssid:
+                res.setdefault(ssid, []).append(p[0])
+    return res
+
+
+def current():
+    rc, o, _ = nm("-t", "-f", "ACTIVE,SSID", "device", "wifi", "list", "--rescan", "no")
+    for line in o.splitlines():
+        p = split_t(line)
+        if len(p) >= 2 and p[0] == "yes":
+            return p[1]
+    return ""
+
+
+def ip_of(dev="wlan0"):
+    rc, o, _ = nm("-g", "IP4.ADDRESS", "device", "show", dev)
+    return o.strip().split("|")[0].split("/")[0] if rc == 0 else ""
+
+
+def cmd_status():
+    on = radio_on()
+    out({"ok": True, "radio": on, "ssid": current() if on else "", "ip": ip_of() if on else ""})
+
+
+def cmd_on(country):
+    country = (country or DEFAULT_COUNTRY).upper()
+    if not re.fullmatch(r"[A-Z]{2}", country):
+        out({"ok": False, "error": "bad country code"}, 1)
+    # Raspberry Pi OS keeps the radio blocked until a Wi-Fi country is set
+    subprocess.run(["raspi-config", "nonint", "do_wifi_country", country],
+                   capture_output=True, timeout=60)
+    subprocess.run(["rfkill", "unblock", "wifi"], capture_output=True)
+    nm("radio", "wifi", "on")
+    for _ in range(20):
+        if radio_on():
+            rc, o, _ = nm("-t", "-f", "DEVICE,STATE", "device")
+            if any(l.startswith("wlan0:") and "unavailable" not in l for l in o.splitlines()):
+                out({"ok": True, "radio": True, "country": country})
+        time.sleep(0.5)
+    out({"ok": radio_on(), "radio": radio_on(), "country": country,
+         "error": "" if radio_on() else "the Wi-Fi radio did not turn on"})
+
+
+def cmd_scan():
+    if not radio_on():
+        out({"ok": False, "radio": False, "error": "Wi-Fi is off"})
+    nm("device", "wifi", "rescan", timeout=20)
+    time.sleep(3)
+    rc, o, e = nm("-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "no")
+    saved = saved_wifi()
+    best = {}
+    for line in o.splitlines():
+        p = split_t(line)
+        if len(p) < 4 or not p[1]:
+            continue                                  # hidden networks: not listed
+        ssid, sig, sec = p[1], int(p[2] or 0), p[3]
+        n = best.get(ssid)
+        if n is None or sig > n["signal"]:
+            best[ssid] = {"ssid": ssid, "signal": sig, "secure": sec not in ("", "--"),
+                          "security": sec, "inuse": p[0] == "*", "saved": ssid in saved}
+        elif p[0] == "*":
+            n["inuse"] = True
+    nets = sorted(best.values(), key=lambda n: (not n["inuse"], -n["signal"]))
+    out({"ok": True, "radio": True, "networks": nets})
+
+
+def keyfile_safe(ssid):
+    """A name that reads back the same from a keyfile without escapes."""
+    return (ssid == ssid.strip() and not ssid.startswith("#")
+            and not re.search(r"[;\\\[\]=]", ssid) and ssid.isprintable())
+
+
+def kf_escape(value):
+    """GKeyFile string escaping (what NetworkManager reads back)."""
+    v = value.replace("\\", "\\\\")
+    if v.startswith(" "):
+        v = "\\s" + v[1:]
+    return v
+
+
+def write_profile(ssid, password, security):
+    cid = str(uuid.uuid4())
+    if not password:
+        sec = ""
+    elif "WPA3" in security and "WPA2" not in security:
+        sec = "\n[wifi-security]\nkey-mgmt=sae\npsk=%s\n" % kf_escape(password)
+    else:
+        sec = "\n[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n" % kf_escape(password)
+    body = ("[connection]\nid=%s\nuuid=%s\ntype=wifi\nautoconnect=true\n"
+            "\n[wifi]\nmode=infrastructure\nssid=%s\n%s"
+            "\n[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\naddr-gen-mode=default\n"
+            % (ssid, cid, ssid, sec))
+    path = os.path.join(NM_DIR, "lxos-%s.nmconnection" % cid)
+    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(body)
+    os.replace(path + ".tmp", path)
+    return cid, path
+
+
+def cmd_join(ssid):
+    if not good_ssid(ssid):
+        out({"ok": False, "error": "that network name cannot be used"}, 1)
+    password = sys.stdin.readline().rstrip("\n")
+    if password and not (8 <= len(password) <= 63 or re.fullmatch(r"[0-9a-fA-F]{64}", password)):
+        out({"ok": False, "error": "A Wi-Fi password has 8 to 63 characters."})
+    if re.search(r"[\x00-\x1f]", password):
+        out({"ok": False, "error": "The password has a character that cannot be used."})
+    if not radio_on():
+        out({"ok": False, "error": "Wi-Fi is off"})
+    saved = saved_wifi()
+    if ssid in saved and not password:
+        rc, o, e = nm("connection", "up", saved[ssid][0], timeout=60)
+        if rc == 0:
+            out({"ok": True, "ssid": ssid, "ip": ip_of()})
+        out({"ok": False, "error": "Could not join %s. Try again, or forget it and type the password." % ssid})
+    # the security this network asks for, from the last scan
+    rc, o, _ = nm("-t", "-f", "SSID,SECURITY", "device", "wifi", "list", "--rescan", "no")
+    security = ""
+    for line in o.splitlines():
+        p = split_t(line)
+        if len(p) >= 2 and p[0] == ssid:
+            security = p[1]
+            break
+    if security not in ("", "--") and not password:
+        out({"ok": False, "need_password": True, "error": "This network needs a password."})
+    if keyfile_safe(ssid):
+        # the password goes straight into a root-only file, never on a
+        # command line
+        cid, path = write_profile(ssid, password, security)
+        nm("connection", "load", path)
+        rc, o, e = nm("connection", "up", cid, timeout=60)
+    else:
+        # an unusual name: let nmcli write the profile (its own escaping)
+        before = set(sum(saved.values(), []))
+        args = ["device", "wifi", "connect", ssid] + (["password", password] if password else [])
+        rc, o, e = nm(*args, timeout=60)
+        new_ids = set(sum(saved_wifi().values(), [])) - before
+        cid = sorted(new_ids)[0] if new_ids else ""
+        path = ""
+    if rc == 0:
+        # the new profile replaces older saved ones for the same name
+        for old in saved.get(ssid, []):
+            if old != cid:
+                nm("connection", "delete", old)
+        out({"ok": True, "ssid": ssid, "ip": ip_of()})
+    if cid:
+        nm("connection", "delete", cid)                # never keep a bad password
+    if path and os.path.exists(path):
+        os.remove(path)
+    msg = (e or o).lower()
+    if "secrets were required" in msg or "802-1x" in msg or "psk" in msg or "auth" in msg:
+        out({"ok": False, "error": "Wrong password for %s. Try again." % ssid})
+    if "no network with ssid" in msg or "not found" in msg:
+        out({"ok": False, "error": "%s is out of range." % ssid})
+    out({"ok": False, "error": "Could not join %s." % ssid, "detail": (e or o).strip()[-200:]})
+
+
+def cmd_forget(ssid):
+    if not good_ssid(ssid):
+        out({"ok": False, "error": "bad name"}, 1)
+    gone = 0
+    for cid in saved_wifi().get(ssid, []):
+        if nm("connection", "delete", cid)[0] == 0:
+            gone += 1
+    out({"ok": True, "forgotten": gone})
+
+
+def main():
+    if os.geteuid() != 0:
+        out({"ok": False, "error": "run through sudo -n"}, 1)
+    a = sys.argv[1:]
+    try:
+        if a == ["status"]:
+            cmd_status()
+        elif a[:1] == ["on"] and len(a) <= 2:
+            cmd_on(a[1] if len(a) == 2 else None)
+        elif a == ["scan"]:
+            cmd_scan()
+        elif a[:1] == ["join"] and len(a) == 2:
+            cmd_join(a[1])
+        elif a[:1] == ["forget"] and len(a) == 2:
+            cmd_forget(a[1])
+        else:
+            out({"ok": False, "error": "usage: status | on [CC] | scan | join SSID | forget SSID"}, 2)
+    except subprocess.TimeoutExpired:
+        out({"ok": False, "error": "Wi-Fi did not answer in time. Try again."})
+
+
+if __name__ == "__main__":
+    main()

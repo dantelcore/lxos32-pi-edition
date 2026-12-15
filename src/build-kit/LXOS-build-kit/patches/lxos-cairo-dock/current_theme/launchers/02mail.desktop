@@ -1,0 +1,14 @@
+#3.5.1
+[Desktop Entry]
+Container=_MainDock_
+Name=Mail
+Icon=/usr/share/icons/lxos/lxos-thunderbird-128.png
+Exec=/usr/local/bin/lxos-mail
+prevent inhibate=false
+StartupWMClass=Claws-mail
+Terminal=false
+ShowOnViewport=0
+Order=2
+Icon Type=0
+Type=Application
+Origin=

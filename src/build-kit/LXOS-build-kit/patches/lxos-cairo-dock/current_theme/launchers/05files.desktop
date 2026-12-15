@@ -1,0 +1,14 @@
+#3.5.1
+[Desktop Entry]
+Container=_MainDock_
+Name=Files
+Icon=/usr/share/icons/lxos/lxos-files-128.png
+Exec=pcmanfm
+prevent inhibate=false
+StartupWMClass=Pcmanfm
+Terminal=false
+ShowOnViewport=0
+Order=5
+Icon Type=0
+Type=Application
+Origin=

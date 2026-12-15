@@ -1,0 +1,149 @@
+#!/bin/sh
+# lxos-session-x - the LXOS X session. patch-50.
+#
+# It stays alive for the whole login and runs the chosen mode (EASY, NORMAL
+# or EXPERT) as a child: /usr/local/bin/lxos-session-mode. A mode switch
+# (lxos-set-mode sends SIGUSR1) closes that child and starts the next one
+# INSIDE THE SAME X SERVER - no lightdm restart, so:
+#   - VNC stays connected (x11vnc never loses its display)
+#   - the screen shows "Switching to ..." (lxos-switch-anim), not black
+#   - no X shutdown with the compositor running (the Pi froze on one on
+#     5 Dec 2026: NORMAL -> EXPERT, X never came back)
+#
+# Every process of one mode carries LXOS_MODE_GEN=<this pid>.<n> in its
+# environment, apps opened from it included (they inherit it, even when they
+# detach), so closing a mode closes all of it and nothing else.
+#
+# If the mode ends by itself (Log out in NORMAL, a crash) the session ends
+# as before and lightdm starts a fresh one.
+set -u
+LOG=/var/lib/lxos-desktop.log
+BOOT=${LXOS_BOOT:-/boot/firmware}; [ -d "$BOOT" ] || BOOT=/boot
+MODE_BIN=${LXOS_MODE_BIN:-/usr/local/bin/lxos-session-mode}
+ANIM_BIN=${LXOS_ANIM_BIN:-/usr/local/bin/lxos-switch-anim}
+RUN=/run/user/$(id -u)
+[ -d "$RUN" ] && [ -w "$RUN" ] || RUN=/tmp
+PIDF=$RUN/lxos-session.pid
+READY=$RUN/lxos-switch.ready
+
+log() { echo "$(date -Is 2>/dev/null) session-x: $*" 2>/dev/null >>"$LOG"; }
+
+mode_now() {
+  m=$(tr -d '\r\n' < "$BOOT/MODE" 2>/dev/null || true)
+  [ -z "$m" ] && m=$(tr -d '\r\n' < /etc/lxos/mode 2>/dev/null || true)
+  echo "${m:-normal}"
+}
+
+gen_pids() {
+  # every process of this user that belongs to generation $1
+  grep -l -z -x "LXOS_MODE_GEN=$1" /proc/[0-9]*/environ 2>/dev/null |
+    sed -n 's#^/proc/\([0-9]*\)/environ$#\1#p'
+}
+
+kill_gen() {
+  p=$(gen_pids "$1")
+  [ -z "$p" ] && return 0
+  kill -TERM $p 2>/dev/null
+  i=0
+  while [ $i -lt 30 ]; do            # up to 3 s to close politely
+    p=$(gen_pids "$1")
+    [ -z "$p" ] && return 0
+    sleep 0.1
+    i=$((i + 1))
+  done
+  log "gen $1: still running after 3 s, SIGKILL: $(echo $p)"
+  kill -KILL $p 2>/dev/null
+  return 0
+}
+
+N=0
+GEN=""
+CHILD=""
+start_gen() {
+  N=$((N + 1))
+  GEN="$$.$N"
+  LXOS_MODE_GEN=$GEN "$MODE_BIN" &
+  CHILD=$!
+  log "mode $CUR started (gen $GEN, pid $CHILD)"
+}
+
+ready_names() {
+  # top-level window names that mean "this mode is on screen"
+  case "$1" in
+    normal) echo '"panel"|"cairo-dock"|"pcmanfm"' ;;
+    *) echo '"LXOS"' ;;
+  esac
+}
+
+ANIM=""
+WAITER=""
+anim_start() {
+  anim_stop
+  [ -x "$ANIM_BIN" ] || return 0
+  rm -f "$READY"
+  "$ANIM_BIN" "$1" "$READY" >/dev/null 2>&1 &
+  ANIM=$!
+  i=0
+  while [ $i -lt 40 ] && [ ! -e "$READY" ] && kill -0 "$ANIM" 2>/dev/null; do
+    sleep 0.1                         # up to 4 s for the card to be on screen
+    i=$((i + 1))
+  done
+}
+
+anim_stop() {
+  [ -n "$WAITER" ] && kill "$WAITER" 2>/dev/null
+  [ -n "$ANIM" ] && kill "$ANIM" 2>/dev/null
+  WAITER=""
+  ANIM=""
+}
+
+anim_hide_when_ready() {
+  # in the background: close the card once the new mode shows a window
+  # (at least 1.5 s of card, at most 25 s)
+  [ -n "$ANIM" ] || return 0
+  a=$ANIM
+  pat=$(ready_names "$1")
+  (
+    sleep 1.5
+    i=0
+    while [ $i -lt 47 ]; do
+      xwininfo -root -tree 2>/dev/null | grep -Eq "$pat" && break
+      sleep 0.5
+      i=$((i + 1))
+    done
+    sleep 0.7                         # let the new windows paint
+    kill "$a" 2>/dev/null
+  ) &
+  WAITER=$!
+}
+
+SWITCH=0
+trap 'SWITCH=1' USR1
+trap 'kill_gen "$GEN"; anim_stop; rm -f "$PIDF"; exit 0' TERM HUP INT
+echo $$ > "$PIDF"
+CUR=$(mode_now)
+log "session up, mode $CUR"
+start_gen
+
+while :; do
+  # a USR1 that came while the last switch was still running is handled now
+  [ "$SWITCH" = 1 ] || wait "$CHILD"
+  if [ "$SWITCH" = 1 ] || [ "$(mode_now)" != "$CUR" ]; then
+    SWITCH=0
+    NEW=$(mode_now)
+    log "switch $CUR -> $NEW"
+    anim_start "$NEW"
+    kill_gen "$GEN"
+    CUR=$NEW
+    start_gen
+    anim_hide_when_ready "$CUR"
+    continue
+  fi
+  kill -0 "$CHILD" 2>/dev/null && continue     # woken by another signal
+  log "mode $CUR ended by itself - ending the session"
+  break
+done
+kill_gen "$GEN"
+anim_stop
+rm -f "$PIDF"
+exit 0

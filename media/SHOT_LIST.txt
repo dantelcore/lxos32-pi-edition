@@ -1,0 +1,51 @@
+PROJECT PHOTOS — LXOS32
+=======================
+
+What to photograph, using the files you already have plus a few new shots.
+
+ALREADY IN THE EVIDENCE FOLDER (use these)
+------------------------------------------
+LXOS.png                  LXOS32 boot splash: "Debian GNU/Linux 2026.10 (trixie) amd64",
+                          built 2026-10-28 23:23:41 UTC. Proves the build is real.
+1.png / 2.png             The LX mark, and the variant with the Raspberry Pi logo.
+Screenshot_20261028_201351.png   Geekbench result, MacBookPro14,1, Nyarch Linux,
+                          979 single / 1704 multi. (Supporting evidence only — this is
+                          not part of the boot-time result. Label it as a side test.)
+IMG_3444.jpeg             Photo of the LXOS64 Calamares installer screen. This is a
+                          PHOTO OF A DIFFERENT BUILD (LXOS64, the x86 version). If
+                          used, caption it exactly that way — it is not the Pi.
+Screenshot_20261130_*.png Pi session over SSH: hostname lxos32-pi, welcome banner,
+                          "LXOS32 2026.10 (Raspberry Pi Zero / Zero W)".
+
+STILL TO SHOOT (10 minutes with a phone)
+----------------------------------------
+01  The Pi Zero W board itself, with the e-ink panel attached, top down, in focus.
+02  The board powered on, green LED lit, panel showing its code.
+03  The EASY mode desktop: the four large buttons (News, YouTube, Email, Internet).
+04  The NORMAL mode desktop, with the panel bar and the dock.
+05  A close-up of the 2.13" e-ink panel showing the P-T-N-D code.
+06  The terminal running fastfetch, showing the LXOS32 1.X Release 1 version string and "RAM 427 MiB". If your photos are from 0.8 SiLeX,
+    caption them as 0.8 SiLeX — do not relabel an old screenshot as 1.X.
+07  The stopwatch or phone on the desk next to the running machine, mid-test.
+08  The HEALTH.txt file open on another computer or phone — proof the status is
+    readable without a screen.
+09  The same machine booting the CONVENTIONAL system, so the comparison has a
+    picture for both sides. Without this the photos only show one condition.
+10  The spreadsheet with the boot-time rows filled in.
+
+CAPTIONS
+--------
+Every photo needs date, condition and what it shows:
+
+    good:  2026-12-10_LXOS32_EASY-mode_four-buttons.jpg
+    bad:   IMG_4821.jpg
+
+RULES
+-----
+- Do not caption an LXOS64 screenshot as LXOS32. They are different builds for
+  different computers, and a judge who notices will doubt everything else.
+- Do not stage a boot time. The 45 s is a measurement; a photo of a timer that
+  was not actually running during a boot is fabrication.
+- If a person appears in a photo, they must agree to it first. Use no names.
+- Process photos beat product photos: the desk, the wires, the panel taped to a
+  board. That is what a real project looks like.

@@ -1,0 +1,14 @@
+#3.5.1
+[Desktop Entry]
+Container=_MainDock_
+Name=Terminal
+Icon=/usr/share/icons/lxos/lxos-terminal-128.png
+Exec=urxvt -name lxos-terminal +sb -b 10 -bg "#0b1624" -fg "#e8f0fa" -fn "xft:DejaVu Sans Mono:size=12"
+prevent inhibate=false
+StartupWMClass=URxvt
+Terminal=false
+ShowOnViewport=0
+Order=6
+Icon Type=0
+Type=Application
+Origin=

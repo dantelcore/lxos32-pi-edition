@@ -1,0 +1,8 @@
+title: LXOS32 Pi Edition
+description: >-
+  A mouse-only Linux for the Raspberry Pi Zero W with a 2.13-inch e-paper panel
+  as its main display. Lightweight X11 Operating System.
+theme: jekyll-theme-primer
+plugins:
+  - jekyll-sitemap
+lang: en

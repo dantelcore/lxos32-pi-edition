@@ -1,0 +1,34 @@
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*~
+*.swp
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Build artifacts and large binaries — images go to Releases, not the repo
+*.img
+*.img.xz
+*.iso
+*.zip
+*.tar.gz
+# ...except small build-kit payload archives, which are source, not release images
+!src/build-kit/**/*.tar.gz
+release/
+build/
+out/
+
+# Never commit credentials, keys or machine state
+*.key
+*.pem
+id_rsa*
+id_ed25519*
+.netrc
+.git-credentials
+wifi-networks.md
+lxos-wifi.txt
+userconf.txt
+machine-id

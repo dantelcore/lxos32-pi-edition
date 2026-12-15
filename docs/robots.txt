@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://dantelcore.github.io/lxos32-pi-edition/sitemap.xml

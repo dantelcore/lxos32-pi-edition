@@ -1,0 +1,14 @@
+#3.5.1
+[Desktop Entry]
+Container=_MainDock_
+Name=Internet
+Icon=/usr/share/icons/lxos/lxos-firefox-128.png
+Exec=/usr/local/bin/lxos-web
+prevent inhibate=false
+StartupWMClass=Netsurf-gtk
+Terminal=false
+ShowOnViewport=0
+Order=1
+Icon Type=0
+Type=Application
+Origin=

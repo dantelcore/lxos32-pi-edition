@@ -1,0 +1,14 @@
+#3.5.1
+[Desktop Entry]
+Container=_MainDock_
+Name=Videos
+Icon=/usr/share/icons/lxos/lxos-youtube-128.png
+Exec=/usr/local/bin/lxos-youtube
+prevent inhibate=false
+StartupWMClass=mpv
+Terminal=false
+ShowOnViewport=0
+Order=3
+Icon Type=0
+Type=Application
+Origin=

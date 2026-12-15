@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""lxos-power - Turn off / Restart, big buttons. patch-54.
+
+Opened by the power button at the right end of the NORMAL top bar (and from
+the menu). One click opens it, a second click on a big button does it, so a
+stray click never turns the computer off. Same commands as the TURN OFF /
+RESTART buttons of EASY (/sbin/poweroff, /sbin/reboot: logind lets the
+person at the computer do this without a password).
+"""
+import subprocess
+import sys
+
+BG = "#16324f"
+FG = "#f4f7fb"
+SOFT = "#8fb4d9"
+BTN = "#274b6d"
+OFF = "#a33a3a"
+FONT = "DejaVu Sans"
+
+
+def main():
+    import tkinter as tk
+    root = tk.Tk()
+    root.title("Turn off")
+    W, H = 560, 360
+    sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+    root.geometry("%dx%d+%d+%d" % (W, H, (sw - W) // 2, (sh - H) // 2))
+    root.configure(bg=BG)
+    root.resizable(False, False)
+    root.attributes("-topmost", True)
+    root.bind("<Escape>", lambda _e: root.destroy())
+
+    body = tk.Frame(root, bg=BG)
+    body.pack(fill="both", expand=True, padx=30, pady=24)
+    title = tk.Label(body, text="Turn off the computer?", bg=BG, fg=FG, font=(FONT, 24, "bold"))
+    title.pack(anchor="w")
+    note = tk.Label(body, text="Save your work first.", bg=BG, fg=SOFT, font=(FONT, 16))
+    note.pack(anchor="w", pady=(6, 20))
+
+    def big(parent, text, cmd, bg):
+        return tk.Button(parent, text=text, command=cmd, bg=bg, fg="white", activebackground=SOFT,
+                         relief="flat", bd=0, padx=20, pady=16, cursor="hand2",
+                         font=(FONT, 22, "bold"))
+
+    def do(cmd, words):
+        for w in body.winfo_children():
+            w.destroy()
+        tk.Label(body, text=words, bg=BG, fg=FG, font=(FONT, 24, "bold"),
+                 wraplength=W - 60, justify="left").pack(anchor="w", pady=(30, 0))
+        root.update()
+        try:
+            subprocess.Popen([cmd], start_new_session=True)
+        except OSError as exc:
+            tk.Label(body, text="Could not: %s" % exc, bg=BG, fg="#ffb4b4",
+                     font=(FONT, 16)).pack(anchor="w", pady=(20, 0))
+
+    row = tk.Frame(body, bg=BG)
+    row.pack(fill="x")
+    big(row, "Turn off", lambda: do("/sbin/poweroff", "Turning off...\n\nWait until the green light "
+                                    "stops blinking before you unplug it."), OFF).pack(side="left")
+    big(row, "Restart", lambda: do("/sbin/reboot", "Restarting..."), BTN).pack(side="left", padx=16)
+    big(body, "Cancel", root.destroy, BTN).pack(side="bottom", anchor="e")
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    if "--check" in sys.argv:
+        print("lxos-power ok")
+        sys.exit(0)
+    main()

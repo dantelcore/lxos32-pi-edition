@@ -1,0 +1,304 @@
+#!/usr/bin/env bash
+# lxos-persistence - Tails-style "save to USB" helper for LXOS64.
+#
+#   lxos-persistence status                      what is plugged in / is this boot saving?
+#   lxos-persistence create /dev/sdX             NEW layout: wipe that stick, one LUKS partition
+#   lxos-persistence create /dev/sdX --on-live-stick
+#                                                SAME stick as the ISO: keep the boot partition,
+#                                                add a persistence partition in the free space
+#   lxos-persistence create /dev/sdX --size 8G    limit how much of the free space to use
+#   lxos-persistence create /dev/sdX --unencrypted
+#                                                plain ext4 (boot the "unencrypted persistence" entry)
+#   lxos-persistence check /dev/sdXN             verify a partition the way the boot loader sees it
+#   lxos-persistence open  /dev/sdXN             unlock+mount it so you can copy files in/out
+#   lxos-persistence help
+#
+# What live-boot (Debian 13) expects, and what this tool creates:
+#   * a partition on a REMOVABLE USB device   (boot param persistence-media=removable-usb)
+#   * optionally LUKS2 encrypted              (boot param persistence-encryption=luks)
+#   * the FILESYSTEM inside carries the label NEKOSDATA  (persistence-label=NEKOSDATA)
+#   * a file /persistence.conf listing "/ home" (a union of the saved dirs over /home)
+set -Eeuo pipefail
+LABEL="${LXOS_PERSIST_LABEL:-NEKOSDATA}"
+MNT=/run/lxos-persistence
+MODE=whole        # whole | live-stick
+ENC=1
+SIZE=""
+KEYFILE="${LXOS_PERSIST_KEYFILE:-}"
+keyopt() { if [[ -n $KEYFILE && -r $KEYFILE ]]; then printf -- '--key-file %s' "$KEYFILE"; fi; }
+
+say()  { printf '\n== %s\n' "$*"; }
+ok()   { printf '  [  OK  ] %s\n' "$*"; }
+warn() { printf '  [ WARN ] %s\n' "$*"; }
+die()  { printf '  [ FAIL ] %s\n' "$*" >&2; exit 1; }
+priv() { if (( EUID == 0 )); then "$@"; elif command -v sudo >/dev/null 2>&1; then sudo "$@"; else die "need root for: $*"; fi; }
+
+require() {
+  local missing=()
+  for t in "$@"; do command -v "$t" >/dev/null 2>&1 || missing+=("$t"); done
+  (( ${#missing[@]} == 0 )) || die "missing tools: ${missing[*]} (apt-get install cryptsetup parted e2fsprogs gdisk util-linux)"
+}
+
+boot_state() {
+  if tr ' ' '\n' < /proc/cmdline 2>/dev/null | grep -qx 'persistence'; then
+    if tr ' ' '\n' < /proc/cmdline 2>/dev/null | grep -qx 'persistence-encryption=luks'; then
+      ok "persistence is ON this boot (encrypted LUKS volume)"
+    else
+      ok "persistence is ON this boot (unencrypted)"
+    fi
+  else
+    warn "persistence is OFF this boot - the system is amnesic, nothing is saved"
+    printf '         boot a GRUB entry with "USB persistence" in its name to save your files\n'
+  fi
+  local found
+  found=$(lsblk -rno LABEL 2>/dev/null | grep -cx "$LABEL" || true)
+  if (( found > 0 )); then
+    ok "found $found partition(s) labelled $LABEL"
+  else
+    warn "no partition labelled $LABEL is plugged in"
+  fi
+}
+
+usb_devices() {
+  local d tran
+  for d in /sys/block/*; do
+    tran=$(cat "$d/queue/rotational" 2>/dev/null >/dev/null; basename "$d")
+    case $tran in loop*|ram*|sr*|zram*|dm-*) continue ;; esac
+    local dev="/dev/$tran"
+    [[ -b $dev ]] || continue
+    local t
+    t=$(lsblk -dno TRAN "$dev" 2>/dev/null || true)
+    [[ $t == usb ]] && echo "$dev"
+  done
+}
+
+status() {
+  say "Boot"
+  boot_state
+  say "Removable USB devices"
+  local any=0 d
+  for d in $(usb_devices); do
+    any=1
+    printf '  %s  %s  %s\n' "$d" "$(lsblk -dno SIZE "$d" 2>/dev/null)" "$(lsblk -dno MODEL "$d" 2>/dev/null)"
+    lsblk -rno NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT "$d" 2>/dev/null | sed 's/^/     /'
+    local free_kb
+    free_kb=$(free_kb "$d")
+    (( free_kb > 0 )) && printf '     free space: %s MiB (usable for persistence)\n' "$((free_kb / 1024))"
+  done
+  (( any )) || warn "no USB device detected"
+  say "Two ways to set it up"
+  printf '  Same stick as the ISO (recommended):\n'
+  printf '    sudo lxos-persistence create /dev/sdX --on-live-stick\n'
+  printf '  A second USB stick just for data:\n'
+  printf '    sudo lxos-persistence create /dev/sdX        (ERASES that stick)\n\n'
+  printf '  Then reboot and pick a GRUB entry with "USB persistence" in its name.\n'
+}
+
+free_kb() {  # free space on a device in KiB, 0 if none
+  local dev=$1
+  command -v parted >/dev/null 2>&1 || { echo 0; return; }
+  parted -s -m "$dev" unit KiB print 2>/dev/null | awk -F: '
+    /^\/dev\// { if ($2 != "") total = $2 + 0 }
+    $1 ~ /^[0-9]+$/ { if ($3+0 > last) last = $3 + 0 }
+    END { if (total - last > 0) printf "%d\n", total - last; else print 0 }'
+}
+
+is_usb() {
+  local dev=$1 tran
+  tran=$(lsblk -dno TRAN "$dev" 2>/dev/null || true)
+  [[ $tran == usb ]]
+}
+
+has_live_iso() {  # is this the stick we booted the ISO from (or an LXOS ISO stick)?
+  local dev=$1
+  blkid -o value -s LABEL "$dev" 2>/dev/null | grep -qx 'LXOS64_LIVE_AMD64' && return 0
+  lsblk -rno LABEL "$dev" 2>/dev/null | grep -qx 'LXOS64_LIVE_AMD64' && return 0
+  local p
+  for p in $(lsblk -rno NAME "$dev" 2>/dev/null | tail -n +2); do
+    blkid -o value -s LABEL "/dev/$p" 2>/dev/null | grep -qx 'LXOS64_LIVE_AMD64' && return 0
+  done
+  return 1
+}
+
+confirm_destroy() {
+  local dev=$1
+  [[ -b $dev ]] || die "$dev is not a block device"
+  say "Target: $dev  ($(lsblk -dno SIZE "$dev" 2>/dev/null) $(lsblk -dno MODEL "$dev" 2>/dev/null))"
+  warn "this ERASES everything on $dev"
+  local answer
+  read -r -p "Type ERASE to continue: " answer || true
+  [[ ${answer:-} == ERASE ]] || die "cancelled"
+}
+
+refresh_partitions() {
+  local dev=$1
+  priv partprobe "$dev" 2>/dev/null || true
+  command -v udevadm >/dev/null 2>&1 && priv udevadm settle 2>/dev/null || true
+  sleep 1
+}
+
+new_partition() {  # print the newest partition device of $1
+  lsblk -rno NAME,TYPE "$1" 2>/dev/null | awk '$2=="part" {print "/dev/"$1}' | tail -1
+}
+
+make_volume() {  # $1 = partition device
+  local part=$1
+  if (( ENC )); then
+    say "Encrypting (LUKS2) - choose a strong passphrase"
+    # shellcheck disable=SC2046  # $() is a deliberately word-split option list
+    priv cryptsetup -q $(keyopt) luksFormat --type luks2 --label "$LABEL" "$part"
+    # shellcheck disable=SC2046
+    priv cryptsetup $(keyopt) open "$part" lxos-persist
+    priv mkfs.ext4 -q -L "$LABEL" /dev/mapper/lxos-persist
+    priv mkdir -p "$MNT"
+    priv mount /dev/mapper/lxos-persist "$MNT"
+    printf '/ home\n' | priv tee "$MNT/persistence.conf" >/dev/null
+    priv sync
+    priv umount "$MNT"
+    priv cryptsetup close lxos-persist
+  else
+    say "Formatting (unencrypted ext4)"
+    priv mkfs.ext4 -q -L "$LABEL" "$part"
+    priv mkdir -p "$MNT"
+    priv mount "$part" "$MNT"
+    printf '/ home\n' | priv tee "$MNT/persistence.conf" >/dev/null
+    priv sync
+    priv umount "$MNT"
+  fi
+  ok "persistence volume ready on $part (label $LABEL)"
+}
+
+create_whole() {
+  local dev=$1
+  require cryptsetup parted partprobe mkfs.ext4 blkid
+  confirm_destroy "$dev"
+  say "Partitioning $dev"
+  priv umount "${dev}"?* 2>/dev/null || true
+  priv swapoff "${dev}"?* 2>/dev/null || true
+  priv wipefs -a "$dev" >/dev/null 2>&1 || true
+  priv sgdisk --zap-all "$dev" >/dev/null 2>&1 || true
+  priv parted -s "$dev" mklabel gpt
+  priv parted -s -a optimal "$dev" mkpart primary 1MiB 100%
+  refresh_partitions "$dev"
+  local part
+  part=$(new_partition "$dev")
+  [[ -n $part ]] || die "could not find the new partition on $dev"
+  make_volume "$part"
+  echo "$part" > /tmp/lxos-persist-part
+}
+
+create_live_stick() {
+  local dev=$1
+  require cryptsetup sgdisk blkid mkfs.ext4
+  is_usb "$dev" || [[ ${LXOS_PERSIST_FORCE:-0} == 1 ]] \
+    || die "$dev is not a removable USB device (live-boot only scans removable-usb; LXOS_PERSIST_FORCE=1 overrides)"
+  has_live_iso "$dev" || warn "no LXOS64 ISO label found on $dev - continuing anyway"
+  local free
+  free=$(free_kb "$dev")
+  (( free > 1048576 )) || die "only $((free / 1024)) MiB free on $dev - need at least 1 GiB after the ISO"
+  say "Free space after the ISO: $((free / 1024)) MiB"
+  warn "the boot partition of $dev is kept; a new partition is appended"
+  local answer
+  read -r -p "Type ADD to continue: " answer || true
+  [[ ${answer:-} == ADD ]] || die "cancelled"
+
+  # A dd'ed iso-hybrid has its GPT backup header at the end of the IMAGE, not the
+  # disk, so move it to the real end first; otherwise the new partition can be
+  # rejected or the table corrupted.
+  priv sgdisk -e "$dev" >/dev/null 2>&1 || true
+  local args=( --new=0:0:0 --typecode=0:8309 --change-name=0:"$LABEL" )
+  if [[ -n $SIZE ]]; then args=( --new=0:0:"+$SIZE" --typecode=0:8309 --change-name=0:"$LABEL" ); fi
+  priv sgdisk "${args[@]}" "$dev"
+  refresh_partitions "$dev"
+  local part
+  part=$(new_partition "$dev")
+  [[ -n $part ]] || die "could not find the new partition on $dev"
+  make_volume "$part"
+  echo "$part" > /tmp/lxos-persist-part
+}
+
+check() {
+  local dev=${1:-}
+  [[ -n $dev ]] || die "usage: lxos-persistence check /dev/sdXN"
+  [[ -b $dev ]] || die "$dev is not a block device"
+  say "Partition $dev"
+  printf '  size   : %s\n' "$(lsblk -dno SIZE "$dev" 2>/dev/null)"
+  if cryptsetup isLuks "$dev" 2>/dev/null; then
+    ok "LUKS container"
+    printf '  passphrase: '
+    # shellcheck disable=SC2046
+    if priv cryptsetup $(keyopt) open "$dev" lxos-check; then
+      ok "unlocked"
+      local lbl
+      lbl=$(blkid -o value -s LABEL /dev/mapper/lxos-check 2>/dev/null || true)
+      if [[ $lbl == "$LABEL" ]]; then ok "inner filesystem label: $lbl"; else warn "inner label is '$lbl', live-boot wants '$LABEL'"; fi
+      priv mkdir -p "$MNT"; priv mount /dev/mapper/lxos-check "$MNT"
+      if [[ -r $MNT/persistence.conf ]]; then
+        ok "persistence.conf:"; sed 's/^/         /' "$MNT/persistence.conf"
+      else
+        warn "no /persistence.conf on the volume - nothing would be saved"
+      fi
+      priv umount "$MNT"; priv cryptsetup close lxos-check
+    else
+      warn "could not unlock (wrong passphrase?)"
+    fi
+  else
+    local lbl
+    lbl=$(blkid -o value -s LABEL "$dev" 2>/dev/null || true)
+    if [[ $lbl == "$LABEL" ]]; then ok "unencrypted filesystem labelled $lbl"; else warn "label is '$lbl', live-boot wants '$LABEL'"; fi
+    warn "volume is not LUKS: boot the *unencrypted* persistence entry, not the encrypted one"
+  fi
+  say "What the boot loader looks for"
+  printf '  persistence-label=%s   persistence-media=removable-usb   persistence-encryption=%s\n' \
+    "$LABEL" "$(cryptsetup isLuks "$dev" 2>/dev/null && echo luks || echo none)"
+}
+
+open_volume() {
+  local dev=${1:-}
+  [[ -n $dev ]] || die "usage: lxos-persistence open /dev/sdXN"
+  require cryptsetup
+  if cryptsetup isLuks "$dev" 2>/dev/null; then
+    # shellcheck disable=SC2046
+    priv cryptsetup $(keyopt) open "$dev" lxos-persist
+    priv mkdir -p "$MNT"; priv mount /dev/mapper/lxos-persist "$MNT"
+    ok "mounted at $MNT"
+    printf '  copy files there, then: sudo umount %s && sudo cryptsetup close lxos-persist\n' "$MNT"
+  else
+    priv mkdir -p "$MNT"; priv mount "$dev" "$MNT"
+    ok "mounted at $MNT (not encrypted)"
+    printf '  copy files there, then: sudo umount %s\n' "$MNT"
+  fi
+}
+
+cmd=${1:-status}; shift || true
+case "$cmd" in
+  status|"") status ;;
+  create)
+    dev=""
+    while (( $# )); do
+      case "$1" in
+        --on-live-stick|--live-stick) MODE=live-stick ;;
+        --unencrypted|--plain) ENC=0 ;;
+        --size=*) SIZE=${1#*=} ;;
+        --size) shift; SIZE=${1:-} ;;
+        -*) ;;
+        /dev/*) dev=$1 ;;
+      esac
+      shift
+    done
+    [[ -n $dev ]] || die "usage: lxos-persistence create /dev/sdX [--on-live-stick] [--size 8G] [--unencrypted]"
+    if [[ $MODE == live-stick ]]; then create_live_stick "$dev"; else create_whole "$dev"; fi
+    echo
+    say "Next step"
+    if (( ENC )); then
+      printf '  Reboot and choose: "Start LXOS64 ... (encrypted USB persistence)"\n'
+      printf '  You will be asked for the passphrase at boot.\n'
+    else
+      printf '  Reboot and choose: "Start LXOS64 ... (unencrypted USB persistence)"\n'
+    fi
+    ;;
+  check) check "${1:-}" ;;
+  open)  open_volume "${1:-}" ;;
+  -h|--help|help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) die "unknown option: $cmd (try: lxos-persistence help)" ;;
+esac
